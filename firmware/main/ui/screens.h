@@ -1,6 +1,40 @@
-/* The screens. Call with the LVGL lock held. */
+/* The screens. Each *_create() builds a whole screen from data in the shape of Birdy's API
+ * (model.h) and returns it, not yet shown. Call everything here with the LVGL lock held. */
 #pragma once
 
-/* A first screen in Birdy's look, from made-up data: the bird just heard and today so far. It is
- * here to check type, colour and rotation on the glass before the real screens are built. */
-void screen_specimen_show(void);
+#include "lvgl.h"
+#include "model.h"
+
+/* Just heard. With `unreachable_since` ("10:12"), the last bird heard, and a note that Birdy
+ * hasn't answered since then. */
+lv_obj_t *screen_just_heard_create(const birdy_latest_t *latest, const char *unreachable_since);
+lv_obj_t *screen_today_create(const birdy_today_t *today);
+lv_obj_t *screen_top_five_create(const birdy_top_t *top, int n);
+lv_obj_t *screen_fact_create(const birdy_fact_t *fact);
+/* Setup: the QR code joins `network`, the display's own Wi-Fi. */
+lv_obj_t *screen_setup_create(const char *network);
+lv_obj_t *screen_night_create(const birdy_night_t *night);
+
+/* Which screen is showing. The day screens come first, in the order a swipe goes through them. */
+typedef enum {
+    SCREEN_JUST_HEARD,
+    SCREEN_TODAY,
+    SCREEN_TOP_FIVE,
+    SCREEN_FACT,
+    SCREEN_FACT_BIRD,
+    SCREEN_DAY_COUNT, /* the rest are states, shown from the console for now */
+    SCREEN_OUT_OF_REACH = SCREEN_DAY_COUNT,
+    SCREEN_SETUP,
+    SCREEN_NIGHT,
+    SCREEN_COUNT,
+} screen_id_t;
+
+/* Show a screen, fading from the one before. For now every screen is built from sample data. */
+void screens_show(screen_id_t id);
+/* By name, as `screen <name>` in the console: just-heard, today, top-five, fact, fact-bird,
+ * out-of-reach, setup, night. False if there is no such screen. */
+bool screens_show_named(const char *name);
+const char *screens_name(screen_id_t id);
+screen_id_t screens_current(void);
+/* The next or previous day screen (`step` +1 or -1), as a swipe does. */
+void screens_step(int step);

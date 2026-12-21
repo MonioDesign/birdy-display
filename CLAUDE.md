@@ -4,8 +4,8 @@ Firmware for a small desk screen that shows what [Birdy](https://github.com/idea
 heard: the bird just heard, today against a usual day, and a fact about the garden. It runs on a
 Waveshare ESP32-S3-Touch-AMOLED-2.16 and reads Birdy's API over the home Wi-Fi.
 
-**Where it is:** the firmware builds and shows a first screen in Birdy's look (sample data, not yet
-from Birdy), turned by the IMU. No Wi-Fi, setup or real screens yet. Keep this file describing how
+**Where it is:** the firmware builds and shows the first version's screens in Birdy's look, from
+sample data (not yet from Birdy): swipe between them, and the IMU turns them. No Wi-Fi or setup yet. Keep this file describing how
 things are: replace a section when what it says changes.
 
 ## Repository
@@ -14,9 +14,12 @@ things are: replace a section when what it says changes.
 | `firmware/` | The ESP-IDF project. `main/main.c` starts everything |
 | `firmware/main/display.c` | Panel, touch and LVGL, with rotation done in software (see Display) |
 | `firmware/main/orientation.c` | QMI8658 accelerometer: which way up the device is |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `rotate`, `brightness`, `accel` |
-| `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, status chip and `seq` steps, on top of the generated tokens and fonts |
-| `firmware/main/ui/screen_*.c` | Screens. `screen_specimen.c` is the first one, from made-up data |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `rotate`, `brightness`, `accel` |
+| `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
+| `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
+| `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
+| `firmware/main/ui/photo.[ch]` | Birds' photos: JPEG decoded once (`esp_new_jpeg`) and cut to fill a frame |
+| `firmware/main/ui/sample.c`, `main/sample/` | Sample data and photos until the data comes from Birdy (photo credits in `sample/CREDITS.md`) |
 | `firmware/main/ui/generated/` | Made by the scripts in `tools/`; never edit by hand |
 | `firmware/dependencies.lock` | Pins the component versions (committed) |
 | `firmware/partitions.csv` | 16 MB: two 4 MB app slots for updates over Wi-Fi, a 64 KB core dump, 7.8 MB `storage` |
@@ -108,13 +111,22 @@ behind that are in `orientation.c`.
   4. Afterwards a settings page at `http://birdy-display.local` changes the address, brightness,
      night hours and rotation.
   5. Holding KEY at power-on forgets the Wi-Fi.
-- **Screens for the first version:**
-  - **Just heard:** photo, name, time and minutes ago, status chip, "First this week". A tap plays
-    that recording through the speaker.
-  - **Today:** detections and species so far against a usual day, the hour-by-hour strip on the
-    `seq` ramp, and the top five birds.
-  - **A garden fact.**
-  - **Night:** the screen sleeps after dusk and wakes for the dawn chorus, or when touched or picked up.
+- **Screens for the first version** (chosen from HTML mockups at 480 × 480; all built, from sample data):
+  - **Just heard:** the photo across the top half with "First this week" (Birdy's `notable`) and the
+    status chip on it, a play button on its lower edge, then the name (smaller when it's long), time
+    and minutes ago. Tapping play will play the recording through the speaker (not yet).
+  - **Today:** the finding first ("Busier than usual", with Birdy's 15% band), detections and species
+    against a usual day by now, and the hours as a strip on the `seq` ramp (hours to come outlined).
+  - **Top five so far:** each bird's count as a bar, with a tick at its usual by now.
+  - **A garden fact,** as Birdy's fact share card: the headline's first number big (the rest of the
+    sentence under it), or the bird's photo for a fact about one bird, then the detail. The detail
+    is dropped if it doesn't fit.
+  - **Out of reach:** Just heard with the last bird and "Can't reach Birdy since 10:12".
+  - **Setup:** a QR code that joins the display's own "Birdy Display" Wi-Fi.
+  - **Night:** the screen sleeps after dusk and wakes for the dawn chorus. Touched, it shows a dim
+    clock, the day's totals against usual and when it wakes.
+  - Swipe left and right through the day screens (Just heard, Today, Top five, the facts); the
+    states are shown from the console (`screen out-of-reach`) until the data drives them.
 - **Releases** (later): GitHub Actions builds the firmware; an install page with ESP Web Tools flashes
   it from a browser; the device can update itself from the latest release over Wi-Fi.
 
@@ -162,6 +174,7 @@ From the repo root, with the tools' Python (`python3 -m venv tools/.venv && tool
 install -r tools/requirements.txt`):
 ```bash
 tools/.venv/bin/python tools/device.py screenshot shot.png   # what LVGL draws, before rotation
+tools/.venv/bin/python tools/device.py run "screen today"    # show a screen; "screen" alone lists them
 tools/.venv/bin/python tools/device.py run "rotate 270"      # or 0, 90, 180, auto; also "brightness 40"
 tools/.venv/bin/python tools/device.py accel                 # the IMU and the rotation it asks for
 tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log

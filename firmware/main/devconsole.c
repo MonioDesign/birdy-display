@@ -13,6 +13,7 @@
 #include "lvgl.h"
 #include "mbedtls/base64.h"
 #include "orientation.h"
+#include "ui/screens.h"
 
 static const char *TAG = "console";
 
@@ -77,6 +78,31 @@ static int cmd_rotate(int argc, char **argv)
     return 0;
 }
 
+static int cmd_screen(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("Showing %s. Screens:", screens_name(screens_current()));
+        for (int i = 0; i < SCREEN_COUNT; i++) {
+            printf(" %s", screens_name(i));
+        }
+        printf(" (and next, prev)\n");
+        return 0;
+    }
+    lv_lock();
+    bool ok = true;
+    if (strcmp(argv[1], "next") == 0 || strcmp(argv[1], "prev") == 0) {
+        screens_step(argv[1][0] == 'n' ? 1 : -1);
+    } else {
+        ok = screens_show_named(argv[1]);
+    }
+    lv_unlock();
+    if (!ok) {
+        printf("No screen called %s\n", argv[1]);
+        return 1;
+    }
+    return 0;
+}
+
 static int cmd_brightness(int argc, char **argv)
 {
     if (argc != 2) {
@@ -116,6 +142,7 @@ void devconsole_start(void)
     const esp_console_cmd_t cmds[] = {
         {.command = "screenshot", .help = "The screen as base64 RGB565", .func = cmd_screenshot},
         {.command = "rotate", .help = "rotate 0|90|180|270|auto", .func = cmd_rotate},
+        {.command = "screen", .help = "screen [name|next|prev]: show a screen, or list them", .func = cmd_screen},
         {.command = "brightness", .help = "brightness 0-100", .func = cmd_brightness},
         {.command = "accel", .help = "The accelerometer and the rotation it asks for", .func = cmd_accel},
     };

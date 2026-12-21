@@ -201,7 +201,7 @@ dependencies:
     component_hash: e1e7e6991193c41ed6c9fc386702aa7821433319e7aa9c3147cd3236310cd69c
     dependencies: []
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     targets:
     - esp32
@@ -366,9 +366,10 @@ dependencies:
       type: service
     version: 2.0.0
 direct_dependencies:
+- espressif/esp_new_jpeg
 - idf
 - lvgl/lvgl
 - waveshare/esp32_s3_touch_amoled_2_16
-manifest_hash: 8f93e565ce26bfcb370bd5636875435e03c98529eaf021db53d42e700d271710
+manifest_hash: 48043da852f01d617c9a54cb3b9db82c28d2f514699ee3ca355472916322bbda
 target: esp32s3
 version: 2.0.0

@@ -42,8 +42,10 @@ UPPER = "0x20-0x5F,0xB7,0xC0-0xDE,0x2013,0x2019"
 FIGURES = "0x20,0x25,0x2B-0x3A,0x4B,0xD7,0x2013,0x2212"
 
 # Roles from Birdy's docs/DESIGN_SYSTEM.md, section 3 (Takeaway at its desktop size, Figure is
-# the share cards' .t-figure from base.css): (role, family, weight, CSS px, glyphs).
+# .t-figure from base.css, Chip is .trail-chip, Hero is the big number on Birdy's fact share card):
+# (role, family, weight, CSS px, glyphs).
 ROLES = [
+    ("hero", "serif", 600, 56, FIGURES),
     ("display", "serif", 600, 30, TEXT),
     ("section", "serif", 600, 24, TEXT),
     ("takeaway", "serif", 600, 21, TEXT),
@@ -52,6 +54,7 @@ ROLES = [
     ("stat", "sans", 600, 24, TEXT),
     ("body", "sans", 400, 15, TEXT),
     ("small", "sans", 400, 13, TEXT),
+    ("chip", "sans", 600, 12, TEXT),
     ("caption", "sans", 400, 12, TEXT),
     ("axis", "sans", 400, 11, TEXT),
     ("eyebrow", "sans", 600, 11, UPPER),

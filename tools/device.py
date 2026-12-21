@@ -81,15 +81,21 @@ def run(ser, command, seconds=3.0, until=b"birdy>"):
     return text[i + len(command) + 2:] if i >= 0 else text
 
 
-def screenshot(ser, path):
-    text = run(ser, "screenshot", seconds=30, until=b"-----END SCREENSHOT-----")
-    m = re.search(r"-----BEGIN SCREENSHOT (\d+)x(\d+) RGB565LE-----\s*(.*?)-----END SCREENSHOT-----", text, re.S)
-    if not m:
-        sys.exit("No screenshot in the reply:\n" + text[-2000:])
-    w, h = int(m.group(1)), int(m.group(2))
-    raw = base64.b64decode("".join(m.group(3).split()))
-    if len(raw) != w * h * 2:
-        sys.exit(f"Screenshot is {len(raw)} bytes, expected {w * h * 2}")
+def screenshot(ser, path, tries=3):
+    # Now and then the USB port drops a few bytes of a long transfer; asking again fixes it.
+    for attempt in range(1, tries + 1):
+        text = run(ser, "screenshot", seconds=30, until=b"-----END SCREENSHOT-----")
+        m = re.search(r"-----BEGIN SCREENSHOT (\d+)x(\d+) RGB565LE-----\s*(.*?)-----END SCREENSHOT-----", text, re.S)
+        if not m:
+            sys.exit("No screenshot in the reply:\n" + text[-2000:])
+        w, h = int(m.group(1)), int(m.group(2))
+        b64 = "".join(m.group(3).split())
+        raw = base64.b64decode(b64[: len(b64) // 4 * 4])
+        if len(raw) == w * h * 2:
+            break
+        print(f"Screenshot was {len(raw)} bytes, expected {w * h * 2}; trying again", file=sys.stderr)
+    else:
+        sys.exit(f"No whole screenshot in {tries} tries")
     img = Image.new("RGB", (w, h))
     px = []
     for i in range(0, len(raw), 2):

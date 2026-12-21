@@ -4,6 +4,7 @@
 
 #include "lvgl.h"
 
+LV_FONT_DECLARE(birdy_serif_600_112_figures)
 LV_FONT_DECLARE(birdy_serif_600_60)
 LV_FONT_DECLARE(birdy_serif_600_48)
 LV_FONT_DECLARE(birdy_serif_600_42)
@@ -12,11 +13,13 @@ LV_FONT_DECLARE(birdy_sans_600_34)
 LV_FONT_DECLARE(birdy_sans_600_48)
 LV_FONT_DECLARE(birdy_sans_400_30)
 LV_FONT_DECLARE(birdy_sans_400_26)
+LV_FONT_DECLARE(birdy_sans_600_24)
 LV_FONT_DECLARE(birdy_sans_400_24)
 LV_FONT_DECLARE(birdy_sans_400_22)
 LV_FONT_DECLARE(birdy_sans_600_22)
 
 /* Birdy's type roles at 2x: role = family weight, CSS size -> device size. */
+#define BIRDY_FONT_HERO      (&birdy_serif_600_112_figures) /* serif 600, 56 -> 112 px */
 #define BIRDY_FONT_DISPLAY   (&birdy_serif_600_60) /* serif 600, 30 -> 60 px */
 #define BIRDY_FONT_SECTION   (&birdy_serif_600_48) /* serif 600, 24 -> 48 px */
 #define BIRDY_FONT_TAKEAWAY  (&birdy_serif_600_42) /* serif 600, 21 -> 42 px */
@@ -25,6 +28,7 @@ LV_FONT_DECLARE(birdy_sans_600_22)
 #define BIRDY_FONT_STAT      (&birdy_sans_600_48) /* sans 600, 24 -> 48 px */
 #define BIRDY_FONT_BODY      (&birdy_sans_400_30) /* sans 400, 15 -> 30 px */
 #define BIRDY_FONT_SMALL     (&birdy_sans_400_26) /* sans 400, 13 -> 26 px */
+#define BIRDY_FONT_CHIP      (&birdy_sans_600_24) /* sans 600, 12 -> 24 px */
 #define BIRDY_FONT_CAPTION   (&birdy_sans_400_24) /* sans 400, 12 -> 24 px */
 #define BIRDY_FONT_AXIS      (&birdy_sans_400_22) /* sans 400, 11 -> 22 px */
 #define BIRDY_FONT_EYEBROW   (&birdy_sans_600_22) /* sans 600, 11 -> 22 px */

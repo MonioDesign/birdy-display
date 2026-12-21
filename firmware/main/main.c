@@ -18,7 +18,7 @@ void app_main(void)
     ESP_ERROR_CHECK(display_start(rotation));
 
     lv_lock();
-    screen_specimen_show();
+    screens_show(SCREEN_JUST_HEARD);
     lv_unlock();
 
     vTaskDelay(pdMS_TO_TICKS(200)); /* let the first frame reach the panel before lighting it */
