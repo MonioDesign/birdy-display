@@ -25,7 +25,8 @@ static void figure(lv_obj_t *parent, int value, const char *what, int usual)
     lv_obj_t *label = birdy_text(box, BIRDY_TEXT_SMALL, birdy->ink_2, what);
     lv_obj_set_style_margin_top(label, 8, 0);
     if (usual >= 0) {
-        snprintf(buf, sizeof(buf), "usually %s by now", birdy_format_int(num, sizeof(num), usual));
+        /* "by now" is in the heading (TODAY SO FAR, 13:18), as on Top five: short enough for 12,345 */
+        snprintf(buf, sizeof(buf), "usually %s", birdy_format_int(num, sizeof(num), usual));
         birdy_text(box, BIRDY_TEXT_CAPTION, birdy->ink_3, buf);
     }
 }
@@ -104,7 +105,9 @@ lv_obj_t *screen_today_create(const birdy_today_t *today)
     if (today->species >= 0) {
         figure(figures, today->species, "species", today->usual_species);
     }
-    lv_obj_set_flex_grow(lv_obj_get_child(figures, 0), 1);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(figures); i++) {
+        lv_obj_set_flex_grow(lv_obj_get_child(figures, i), 1); /* two equal columns */
+    }
 
     hour_strip(col, today->hours);
     return scr;

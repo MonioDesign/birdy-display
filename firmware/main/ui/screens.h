@@ -2,6 +2,7 @@
  * (model.h) and returns it, not yet shown. Call everything here with the LVGL lock held. */
 #pragma once
 
+#include "live.h"
 #include "lvgl.h"
 #include "model.h"
 
@@ -14,6 +15,8 @@ lv_obj_t *screen_fact_create(const birdy_fact_t *fact);
 /* Setup: the QR code joins `network`, the display's own Wi-Fi. */
 lv_obj_t *screen_setup_create(const char *network);
 lv_obj_t *screen_night_create(const birdy_night_t *night);
+/* A heading with a line or two under it: joining the Wi-Fi, looking for Birdy. Any part may be NULL. */
+lv_obj_t *screen_status_create(const char *eyebrow, const char *title, const char *detail);
 
 /* Which screen is showing. The day screens come first, in the order a swipe goes through them. */
 typedef enum {
@@ -26,19 +29,26 @@ typedef enum {
     SCREEN_OUT_OF_REACH = SCREEN_DAY_COUNT,
     SCREEN_SETUP,
     SCREEN_NIGHT,
+    SCREEN_STATUS, /* what the display is doing, before Birdy's data (screens_set_status) */
     SCREEN_COUNT,
 } screen_id_t;
 
 /* Show a screen, cutting or dipping through black from the one before (screens.c says why).
- * For now every screen is built from sample data. */
+ * Built from Birdy's data once there is some, from the sample data until then. */
 void screens_show(screen_id_t id);
 /* By name, as `screen <name>` in the console: just-heard, today, top-five, fact, fact-bird,
- * out-of-reach, setup, night. False if there is no such screen. */
+ * out-of-reach, setup, night, status. False if there is no such screen. */
 bool screens_show_named(const char *name);
 const char *screens_name(screen_id_t id);
 screen_id_t screens_current(void);
 /* The next or previous day screen (`step` +1 or -1), as a swipe does. */
 void screens_step(int step);
+
+/* Birdy's data, to show from now on; the screen showing is rebuilt with it. `live` stays the
+ * caller's, unchanged, until the next call. The first call leaves the status screen for Just heard. */
+void screens_set_live(const birdy_live_t *live);
+/* Before Birdy's data: show the status screen, saying this. Does nothing once there is data. */
+void screens_set_status(const char *eyebrow, const char *title, const char *detail);
 
 /* How screens change: a straight cut (the default), or a dip through black. */
 void screens_set_dip(bool dip);

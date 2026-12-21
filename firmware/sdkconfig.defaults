@@ -37,3 +37,16 @@ CONFIG_LV_LOG_LEVEL_WARN=y
 CONFIG_LV_LOG_PRINTF=y
 CONFIG_LV_USE_SNAPSHOT=y
 CONFIG_LV_USE_QRCODE=y
+
+# The settings card: long file names (birdy-display.txt), FAT32 only
+CONFIG_FATFS_LFN_HEAP=y
+
+# Wi-Fi and Birdy: TLS (Wikipedia's photos) and the network's buffers in PSRAM, leaving internal
+# RAM for the display's DMA buffers
+CONFIG_LWIP_LOCAL_HOSTNAME="birdy-display"
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# ...but not the 16 receive buffers that setting asks for: they must be internal RAM (DMA), and the
+# display's two draw buffers already take 77 KB of it. A few readings every half minute need little.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_RX_BA_WIN=6

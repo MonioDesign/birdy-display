@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "birdy.h"
 #include "display.h"
 #include "esp_console.h"
 #include "esp_log.h"
@@ -19,6 +20,12 @@ static const char *TAG = "console";
 
 /* 57 bytes become one 76-character line of base64. */
 #define B64_IN 57
+
+static int cmd_birdy(int argc, char **argv)
+{
+    birdy_print_status();
+    return 0;
+}
 
 static int cmd_screenshot(int argc, char **argv)
 {
@@ -160,6 +167,7 @@ void devconsole_start(void)
         {.command = "transition", .help = "transition [cut|dip]: how screens change", .func = cmd_transition},
         {.command = "brightness", .help = "brightness 0-100", .func = cmd_brightness},
         {.command = "accel", .help = "The accelerometer and the rotation it asks for", .func = cmd_accel},
+        {.command = "birdy", .help = "The Wi-Fi, Birdy's address and what it last said", .func = cmd_birdy},
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
         esp_console_cmd_register(&cmds[i]);

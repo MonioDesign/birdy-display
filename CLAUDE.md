@@ -4,9 +4,11 @@ Firmware for a small desk screen that shows what [Birdy](https://github.com/idea
 heard: the bird just heard, today against a usual day, and a fact about the garden. It runs on a
 Waveshare ESP32-S3-Touch-AMOLED-2.16 and reads Birdy's API over the home Wi-Fi.
 
-**Where it is:** the firmware builds and shows the first version's screens in Birdy's look, from
-sample data (not yet from Birdy): swipe between them, and the IMU turns them. No Wi-Fi or setup yet. Keep this file describing how
-things are: replace a section when what it says changes.
+**Where it is:** the firmware joins the Wi-Fi from a settings file on a microSD card, reads Birdy
+and shows the first version's screens in Birdy's look with its data and Wikipedia's photos: swipe
+between them, and the IMU turns them. Tested against Birdy's public release with made-up birds
+(`tools/fake_birdnet.py`). Not yet: night mode, burn-in care, playing recordings, the phone setup.
+Keep this file describing how things are: replace a section when what it says changes.
 
 ## Repository
 | Path | What |
@@ -14,18 +16,23 @@ things are: replace a section when what it says changes.
 | `firmware/` | The ESP-IDF project. `main/main.c` starts everything |
 | `firmware/main/display.c` | Panel, touch and LVGL, with rotation done in software (see Display) |
 | `firmware/main/orientation.c` | QMI8658 accelerometer: which way up the device is |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel` |
+| `firmware/main/settings.c` | The settings card (`birdy-display.json`) into NVS; says on screen what's wrong with a bad file |
+| `firmware/main/net.c` | Joins the home Wi-Fi and keeps trying; tells "not found" from "refused" |
+| `firmware/main/birdy.c` | Reads Birdy (`/api/today`, `/api/insights`, `/api/images`), fetches the photos, hands it all to the screens |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy` |
 | `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
 | `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
 | `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
 | `firmware/main/ui/photo.[ch]` | Birds' photos: JPEG decoded once (`esp_new_jpeg`) and cut to fill a frame |
-| `firmware/main/ui/sample.c`, `main/sample/` | Sample data and photos until the data comes from Birdy (photo credits in `sample/CREDITS.md`) |
+| `firmware/main/ui/live.h` | Birdy's data as the screens get it (`screens_set_live`) |
+| `firmware/main/ui/sample.c`, `main/sample/` | Sample data and photos, for the console before Birdy's data arrives (photo credits in `sample/CREDITS.md`) |
 | `firmware/main/ui/generated/` | Made by the scripts in `tools/`; never edit by hand |
 | `firmware/dependencies.lock` | Pins the component versions (committed) |
 | `firmware/partitions.csv` | 16 MB: two 4 MB app slots for updates over Wi-Fi, a 64 KB core dump, 7.8 MB `storage` |
 | `tools/gen_tokens.py` | Birdy's `tokens.css` → `birdy_tokens.[ch]` (both themes, radii, motion) |
 | `tools/gen_fonts.py` | `assets/fonts` → LVGL fonts for each type role |
 | `tools/device.py` | Log, screenshot and console commands over USB, from the Mac |
+| `tools/fake_birdnet.py` | A made-up BirdNET-Pi `birds.db` for testing against a real Birdy, with `--live` adding birds as they're "heard" |
 | `assets/fonts/` | Birdy's Figtree and Source Serif 4 (variable woff2, OFL) |
 
 ## Ground rules
@@ -103,14 +110,30 @@ behind that are in `orientation.c`.
   change on the server. A later option: Birdy renders 480 × 480 frames with its share-card renderer
   (satori and resvg) and the device only shows them, so screens can be redesigned in JSX without
   reflashing.
-- **Setup on the device, for someone who has never seen it:**
-  1. First boot shows a QR code to join a "Birdy Display" setup network from a phone.
-  2. A captive page, in Birdy's look, picks the home Wi-Fi.
-  3. The device looks for Birdy on the network (common names, then the local subnet on likely ports,
-     checking for Birdy's API), or takes an address typed in.
-  4. Afterwards a settings page at `http://birdy-display.local` changes the address, brightness,
-     night hours and rotation.
-  5. Holding KEY at power-on forgets the Wi-Fi.
+- **Setup is a file on a microSD card** (FAT32), read at every power-on and saved in NVS, so the
+  card can then come out. `birdy-display.json` at the card's root:
+  ```json
+  { "wifi": { "name": "…", "password": "…" }, "birdy": "http://birdnetpi.local:3001" }
+  ```
+  JSON so that where a value starts and ends is exact; `""` keeps the saved value, `message` is
+  kept but not shown yet. A card without the file gets a template; a file that isn't right (curly
+  quotes from TextEdit, a missing comma, an unquoted number, rich text) is explained on screen and
+  the display doesn't join. Until Birdy's data arrives a status screen says how far it has got
+  (no card, joining, the Wi-Fi not found or refusing the password, Birdy not answering). The
+  password is never logged.
+- **Phone setup, later and optional:** a QR code joins a "Birdy Display" network, a captive page in
+  Birdy's look picks the Wi-Fi, the device looks for Birdy on the network, and a settings page at
+  `http://birdy-display.local` changes things afterwards. Holding KEY at power-on forgets the Wi-Fi.
+- **Reading Birdy:** `/api/today` every 30 s, `/api/insights` every 15 minutes (`facts` is
+  `{shown, more}` now; a plain list is accepted too), and each bird's photo once:
+  `/api/images/:scientificName` gives a Wikipedia thumbnail, asked for at 500 px (baseline JPEGs of
+  30 to 70 KB) and fetched over HTTPS with the certificate bundle. 32 photos are kept in PSRAM. Some
+  birds have none (`imageUrl` null): the screens leave an empty frame. After three missed reads
+  (90 s) Just heard says "Can't reach Birdy since" Birdy's own last `soFar.cutoff`, and everything
+  else keeps the last data. The device has no clock of its own yet: times are Birdy's.
+- **Memory:** internal RAM is the tight one (about 30 KB free): the display's draw buffers take
+  77 KB of it. The Birdy task's stack, TLS and lwIP are in PSRAM, and Wi-Fi has 8 receive buffers
+  rather than 16 (`sdkconfig.defaults`). Check with the console's `birdy` before adding anything big.
 - **Screens for the first version** (chosen from HTML mockups at 480 × 480; all built, from sample data):
   - **Just heard:** the photo across the top half with "First this week" (Birdy's `notable`) and the
     status chip on it, a play button on its lower edge, then the name (smaller when it's long), time
@@ -125,8 +148,10 @@ behind that are in `orientation.c`.
   - **Setup:** a QR code that joins the display's own "Birdy Display" Wi-Fi.
   - **Night:** the screen sleeps after dusk and wakes for the dawn chorus. Touched, it shows a dim
     clock, the day's totals against usual and when it wakes.
-  - Swipe left and right through the day screens (Just heard, Today, Top five, the facts); the
-    states are shown from the console (`screen out-of-reach`) until the data drives them.
+  - Swipe left and right through the day screens: Just heard, Today, Top five and a fact, which
+    moves on to Birdy's next fact each time it's swiped to. Every screen can still be shown from the
+    console (`screen out-of-reach`); before Birdy's data they use the sample data.
+  - Each screen is rebuilt with a straight cut when Birdy's data changes.
 - **Screens change with a straight cut** (chosen on the glass). A full redraw takes about 100 ms
   here (QSPI, software rotation, 40-line buffers), so LVGL's own fades and slides stutter. The
   alternative, kept behind `transition dip` in the console, dips through black with the panel's
@@ -182,12 +207,25 @@ tools/.venv/bin/python tools/device.py screenshot shot.png   # what LVGL draws, 
 tools/.venv/bin/python tools/device.py run "screen today"    # show a screen; "screen" alone lists them
 tools/.venv/bin/python tools/device.py run "rotate 270"      # or 0, 90, 180, auto; also "brightness 40"
 tools/.venv/bin/python tools/device.py accel                 # the IMU and the rotation it asks for
+tools/.venv/bin/python tools/device.py run "birdy"           # Wi-Fi, Birdy, the last data, free memory
 tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log
 python3 tools/gen_tokens.py [path/to/birdy/frontend/src/styles/tokens.css]   # default: public repo
 tools/.venv/bin/python tools/gen_fonts.py                    # needs Node for npx lv_font_conv
 ```
 Opening the port doesn't restart the device (`device.py` lowers RTS before DTR); `idf.py monitor`
-does. Only one program can hold the port.
+does. Only one program can hold the port. The `birdy` console command and the log show the Wi-Fi's
+name (never its password): keep them out of anything shared.
+
+**Testing against a real Birdy without a microphone:** Birdy only reads BirdNET-Pi's `birds.db`, so
+a made-up one is enough. Clone Birdy's public repo, `npm ci` in `backend/` and `frontend/`, and
+`npm run build` in `frontend/` (Node 24). Then, with a data directory whose `config.json` points
+`birdnet.dbPath` at the made-up database:
+```bash
+python3 tools/fake_birdnet.py --db path/to/birds.db --days 56          # fill it, up to now
+python3 tools/fake_birdnet.py --db path/to/birds.db --live             # keep adding birds
+cd path/to/birdy-pi/backend && BIRDY_DATA_DIR=path/to/data HOST=0.0.0.0 PORT=3001 node server.js
+```
+`HOST=0.0.0.0` lets the display reach it; the card's `birdy` is then this computer's address.
 
 Restore Waveshare's factory firmware (the backup is not in the repo):
 ```bash

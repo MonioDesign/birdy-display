@@ -37,17 +37,26 @@ static void row(lv_obj_t *parent, const birdy_top_t *bird, int max)
     lv_obj_set_width(line, right_w);
     lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     lv_obj_set_style_pad_column(line, 8, 0);
-    lv_obj_t *name = birdy_text(line, BIRDY_TEXT_TITLE, birdy->ink, birdy_short_name(bird->common_name));
-    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_flex_grow(name, 1);
     char num[16], usual[32];
     lv_obj_t *count = birdy_text(line, BIRDY_TEXT_CHIP, birdy->ink, birdy_format_int(num, sizeof(num), bird->today));
     lv_obj_set_style_margin_bottom(count, 2, 0);
+    int32_t numbers_w = lv_obj_get_style_pad_column(line, 0);
+    lv_obj_update_layout(count);
+    numbers_w += lv_obj_get_width(count);
     if (bird->usual_by_now >= 0) {
-        snprintf(usual, sizeof(usual), "usually %d", bird->usual_by_now);
+        snprintf(usual, sizeof(usual), "usually %s", birdy_format_int(num, sizeof(num), bird->usual_by_now));
         lv_obj_t *u = birdy_text(line, BIRDY_TEXT_AXIS, birdy->ink_3, usual);
         lv_obj_set_style_margin_bottom(u, 4, 0);
+        lv_obj_update_layout(u);
+        numbers_w += lv_obj_get_style_pad_column(line, 0) + lv_obj_get_width(u);
     }
+    /* The name in what's left, on one line: smaller when it's long ("Long-tailed Tit") */
+    static const birdy_text_role_t NAME_ROLES[] = {BIRDY_TEXT_TITLE, BIRDY_TEXT_BODY, BIRDY_TEXT_SMALL};
+    lv_obj_t *name = birdy_text_fit(line, NAME_ROLES, 3, birdy->ink, birdy_short_name(bird->common_name),
+                                    right_w - numbers_w);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(name, lv_font_get_line_height(lv_obj_get_style_text_font(name, 0)));
+    lv_obj_move_to_index(name, 0);
 
     /* The bar: so far in accent on a sunken track, and a tick at the usual. */
     lv_obj_t *track = lv_obj_create(right);

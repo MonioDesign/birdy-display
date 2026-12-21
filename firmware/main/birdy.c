@@ -1,0 +1,707 @@
+#include "birdy.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/task.h"
+#include "lvgl.h"
+#include "net.h"
+#include "ui/live.h"
+#include "ui/screens.h"
+
+static const char *TAG = "birdy";
+
+#define USER_AGENT "BirdyDisplay/0.1 (ESP32-S3)"
+#define TODAY_EVERY_MS (30 * 1000)          /* CLAUDE.md: no more often than every 30 s */
+#define FACTS_EVERY_MS (15 * 60 * 1000)
+#define UNREACHABLE_AFTER 3                 /* missed reads of /api/today, so a minute and a half */
+#define PHOTO_WIDTH 500                     /* the Wikipedia thumbnail asked for: the photo is 480 wide */
+#define PHOTO_NONE_RETRY_MS (6 * 3600 * 1000) /* Birdy had no photo for the bird */
+#define PHOTO_FAIL_RETRY_MS (2 * 60 * 1000) /* the fetch failed */
+#define PHOTOS 32                           /* photos kept, 30 to 70 KB each, in PSRAM */
+#define MAX_FACTS 16
+#define POOL 8192                           /* each snapshot's strings */
+
+static char s_base[128];
+static char s_wifi[33];
+
+/* ---- HTTP: a GET into a growing buffer in PSRAM ---- */
+
+typedef struct {
+    char *buf;
+    size_t len, cap, max;
+} body_t;
+
+static esp_err_t on_http(esp_http_client_event_t *e)
+{
+    body_t *b = e->user_data;
+    if (e->event_id != HTTP_EVENT_ON_DATA || !b) {
+        return ESP_OK;
+    }
+    const int status = esp_http_client_get_status_code(e->client);
+    if (status >= 300 && status < 400) {
+        return ESP_OK; /* a redirect's own body: the client follows it */
+    }
+    if (b->len + e->data_len + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap * 2 : 16 * 1024;
+        while (cap < b->len + e->data_len + 1) {
+            cap *= 2;
+        }
+        if (cap > b->max) {
+            return ESP_FAIL;
+        }
+        char *grown = heap_caps_realloc(b->buf, cap, MALLOC_CAP_SPIRAM);
+        if (!grown) {
+            return ESP_FAIL;
+        }
+        b->buf = grown;
+        b->cap = cap;
+    }
+    memcpy(b->buf + b->len, e->data, e->data_len);
+    b->len += e->data_len;
+    b->buf[b->len] = '\0';
+    return ESP_OK;
+}
+
+/* The HTTP status (200 with the body in `b`, to be freed), or -1 if it couldn't connect. */
+static int http_get(const char *url, body_t *b, size_t max, int timeout_ms)
+{
+    *b = (body_t){.max = max};
+    const esp_http_client_config_t cfg = {
+        .url = url,
+        .event_handler = on_http,
+        .user_data = b,
+        .timeout_ms = timeout_ms,
+        .user_agent = USER_AGENT,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .max_redirection_count = 3,
+        .buffer_size = 2048,
+    };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) {
+        return -1;
+    }
+    const esp_err_t err = esp_http_client_perform(h);
+    const int status = err == ESP_OK ? esp_http_client_get_status_code(h) : -1;
+    esp_http_client_cleanup(h);
+    if (status != 200 || !b->buf) {
+        free(b->buf);
+        *b = (body_t){0};
+        return status == 200 ? -1 : status;
+    }
+    return status;
+}
+
+/* ---- What Birdy said, kept as the screens' model ---- */
+
+typedef struct {
+    char *chars;
+    size_t used, cap;
+} pool_t;
+
+static const char *keep(pool_t *p, const char *s)
+{
+    if (!s) {
+        return NULL;
+    }
+    const size_t n = strlen(s) + 1;
+    if (p->used + n > p->cap) {
+        return NULL;
+    }
+    char *out = p->chars + p->used;
+    memcpy(out, s, n);
+    p->used += n;
+    return out;
+}
+
+typedef struct {
+    birdy_latest_t latest;
+    bool has_latest;
+    const char *latest_sci;
+    birdy_today_t today;
+    bool has_today;
+    birdy_top_t top[BIRDY_TOP];
+    const char *top_sci[BIRDY_TOP];
+    int top_n;
+    char since[8]; /* Birdy's clock when it answered: "can't reach Birdy since" */
+    pool_t pool;
+    char chars[POOL];
+} today_t;
+
+typedef struct {
+    birdy_fact_t facts[MAX_FACTS];
+    const char *sci[MAX_FACTS];
+    int n;
+    pool_t pool;
+    char chars[POOL * 2];
+} facts_t;
+
+static today_t *s_today;  /* replaced and read with the LVGL lock held */
+static facts_t *s_facts;
+static bool s_unreachable;
+static char s_since[8];
+static birdy_live_t s_live;
+static int64_t s_last_ok_ms = -1;
+static int s_misses;
+
+static void *psram_calloc(size_t size)
+{
+    return heap_caps_calloc(1, size, MALLOC_CAP_SPIRAM);
+}
+
+static const cJSON *item(const cJSON *o, const char *key)
+{
+    return cJSON_GetObjectItemCaseSensitive(o, key);
+}
+
+static const char *str(const cJSON *o, const char *key)
+{
+    const cJSON *v = item(o, key);
+    return cJSON_IsString(v) ? v->valuestring : NULL;
+}
+
+/* A count, rounded (Birdy's usual is a median, so it may be 449.5), or -1 if there isn't one. */
+static int num(const cJSON *o, const char *key)
+{
+    const cJSON *v = item(o, key);
+    return cJSON_IsNumber(v) ? (int)lround(v->valuedouble) : -1;
+}
+
+static today_t *parse_today(const char *json, const today_t *prev)
+{
+    cJSON *root = cJSON_Parse(json);
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    today_t *t = psram_calloc(sizeof(today_t));
+    if (!t) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    t->pool = (pool_t){.chars = t->chars, .cap = sizeof(t->chars)};
+    pool_t *p = &t->pool;
+
+    const cJSON *latest = item(root, "latest");
+    if (cJSON_IsObject(latest) && str(latest, "commonName")) {
+        t->latest = (birdy_latest_t){
+            .common_name = keep(p, str(latest, "commonName")),
+            .time = keep(p, str(latest, "time")),
+            .minutes_ago = num(latest, "minutesAgo"),
+            .status = keep(p, str(latest, "status")),
+            .notable = keep(p, str(latest, "notable")),
+        };
+        t->latest_sci = keep(p, str(latest, "scientificName"));
+        t->has_latest = true;
+    } else if (prev && prev->has_latest) {
+        /* Nothing heard yet today: keep showing the last bird, without "minutes ago" */
+        t->latest = (birdy_latest_t){
+            .common_name = keep(p, prev->latest.common_name),
+            .time = keep(p, prev->latest.time),
+            .minutes_ago = -1,
+            .status = keep(p, prev->latest.status),
+        };
+        t->latest_sci = keep(p, prev->latest_sci);
+        t->has_latest = true;
+    }
+
+    const cJSON *so = item(root, "soFar");
+    if (cJSON_IsObject(so) && num(so, "detections") >= 0) {
+        t->has_today = true;
+        t->today.detections = num(so, "detections");
+        t->today.usual_detections = num(so, "usualDetections");
+        t->today.species = num(so, "species");
+        t->today.usual_species = num(so, "usualSpecies");
+        t->today.now = keep(p, str(so, "cutoff"));
+    }
+    for (int h = 0; h < BIRDY_HOURS; h++) {
+        t->today.hours[h] = -1;
+    }
+    const cJSON *hour;
+    cJSON_ArrayForEach(hour, item(root, "hours"))
+    {
+        const int h = num(hour, "hour");
+        if (h >= 0 && h < BIRDY_HOURS) {
+            t->today.hours[h] = num(hour, "today"); /* null, so -1, for hours still to come */
+        }
+    }
+
+    const cJSON *top;
+    cJSON_ArrayForEach(top, item(root, "top"))
+    {
+        if (t->top_n == BIRDY_TOP || !str(top, "commonName")) {
+            continue;
+        }
+        t->top[t->top_n] = (birdy_top_t){
+            .common_name = keep(p, str(top, "commonName")),
+            .today = num(top, "today"),
+            .usual_by_now = num(top, "usualByNow"),
+        };
+        t->top_sci[t->top_n++] = keep(p, str(top, "scientificName"));
+    }
+
+    const char *since = t->today.now ? t->today.now : t->latest.time;
+    snprintf(t->since, sizeof(t->since), "%s", since ? since : "");
+    cJSON_Delete(root);
+    return t;
+}
+
+static void add_facts(facts_t *f, const cJSON *list)
+{
+    const cJSON *fact;
+    cJSON_ArrayForEach(fact, list)
+    {
+        if (f->n == MAX_FACTS || !str(fact, "headline")) {
+            continue;
+        }
+        const cJSON *species = item(fact, "species");
+        f->facts[f->n] = (birdy_fact_t){
+            .headline = keep(&f->pool, str(fact, "headline")),
+            .detail = keep(&f->pool, str(fact, "detail")),
+            .common_name = cJSON_IsObject(species) ? keep(&f->pool, str(species, "commonName")) : NULL,
+        };
+        f->sci[f->n] = cJSON_IsObject(species) ? keep(&f->pool, str(species, "scientificName")) : NULL;
+        if (f->facts[f->n].headline) {
+            f->n++;
+        }
+    }
+}
+
+/* /api/insights `facts`: { shown, more } now, perhaps a plain list in another version. */
+static facts_t *parse_facts(const char *json)
+{
+    cJSON *root = cJSON_Parse(json);
+    const cJSON *facts = item(root, "facts");
+    if (!facts) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    facts_t *f = psram_calloc(sizeof(facts_t));
+    if (!f) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    f->pool = (pool_t){.chars = f->chars, .cap = sizeof(f->chars)};
+    if (cJSON_IsArray(facts)) {
+        add_facts(f, facts);
+    } else {
+        add_facts(f, item(facts, "shown"));
+        add_facts(f, item(facts, "more"));
+    }
+    for (int i = 0; i < f->n; i++) {
+        f->facts[i].index = i + 1;
+        f->facts[i].count = f->n;
+    }
+    cJSON_Delete(root);
+    return f;
+}
+
+/* ---- Photos: each bird's JPEG, kept by scientific name ---- */
+
+typedef struct {
+    char sci[64];
+    uint8_t *jpeg;
+    size_t size;
+    int64_t retry_at_ms; /* without a photo: when to try again */
+    uint32_t used;
+} photo_t;
+
+static photo_t s_photos[PHOTOS];
+static uint32_t s_tick;
+
+static int64_t now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+
+static photo_t *photo_find(const char *sci)
+{
+    for (int i = 0; sci && i < PHOTOS; i++) {
+        if (s_photos[i].sci[0] && !strcmp(s_photos[i].sci, sci)) {
+            return &s_photos[i];
+        }
+    }
+    return NULL;
+}
+
+static birdy_photo_t photo_of(const char *sci)
+{
+    photo_t *p = photo_find(sci);
+    if (!p || !p->jpeg) {
+        return (birdy_photo_t){0};
+    }
+    p->used = ++s_tick;
+    return (birdy_photo_t){.jpeg = p->jpeg, .size = p->size};
+}
+
+/* Whether the screens may still need this bird's photo. */
+static bool photo_wanted(const char *sci)
+{
+    if (s_today) {
+        if (s_today->latest_sci && !strcmp(s_today->latest_sci, sci)) {
+            return true;
+        }
+        for (int i = 0; i < s_today->top_n; i++) {
+            if (s_today->top_sci[i] && !strcmp(s_today->top_sci[i], sci)) {
+                return true;
+            }
+        }
+    }
+    for (int i = 0; s_facts && i < s_facts->n; i++) {
+        if (s_facts->sci[i] && !strcmp(s_facts->sci[i], sci)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A place for a bird's photo: its own, an empty one, or the least recently used that isn't wanted. */
+static photo_t *photo_slot(const char *sci)
+{
+    photo_t *p = photo_find(sci);
+    for (int i = 0; !p && i < PHOTOS; i++) {
+        if (!s_photos[i].sci[0]) {
+            p = &s_photos[i];
+        }
+    }
+    for (int i = 0; !p && i < PHOTOS; i++) {
+        if (!photo_wanted(s_photos[i].sci) && (!p || s_photos[i].used < p->used)) {
+            p = &s_photos[i];
+        }
+    }
+    return p;
+}
+
+/* Ask Wikipedia for a thumbnail at least PHOTO_WIDTH wide: ".../330px-Robin.jpg" becomes 500px. */
+static void widen(char *url, size_t cap)
+{
+    char *px = strstr(url, "px-");
+    if (!px) {
+        return;
+    }
+    char *digits = px;
+    while (digits > url && isdigit((unsigned char)digits[-1])) {
+        digits--;
+    }
+    if (digits == px || digits == url || digits[-1] != '/' || atoi(digits) >= PHOTO_WIDTH) {
+        return;
+    }
+    char rest[256];
+    snprintf(rest, sizeof(rest), "%s", px);
+    snprintf(digits, cap - (size_t)(digits - url), "%d%s", PHOTO_WIDTH, rest);
+}
+
+/* Fetch one bird's photo. Returns when to try again if there's none (0 on success). */
+static int64_t fetch_photo(const char *sci, body_t *jpeg)
+{
+    char url[256];
+    int n = snprintf(url, sizeof(url), "%s/api/images/", s_base);
+    for (const char *c = sci; *c && n < (int)sizeof(url) - 4; c++) {
+        n += *c == ' ' ? snprintf(url + n, sizeof(url) - n, "%%20") : snprintf(url + n, sizeof(url) - n, "%c", *c);
+    }
+    body_t b;
+    if (http_get(url, &b, 64 * 1024, 10000) != 200) {
+        return PHOTO_FAIL_RETRY_MS;
+    }
+    cJSON *root = cJSON_Parse(b.buf);
+    free(b.buf);
+    const char *image = str(root, "imageUrl");
+    if (!image || strncmp(image, "http", 4) != 0) {
+        cJSON_Delete(root);
+        ESP_LOGI(TAG, "No photo for %s", sci);
+        return PHOTO_NONE_RETRY_MS;
+    }
+    char img[512];
+    snprintf(img, sizeof(img), "%s", image);
+    cJSON_Delete(root);
+    widen(img, sizeof(img));
+    const int status = http_get(img, jpeg, 512 * 1024, 15000);
+    if (status != 200) {
+        ESP_LOGW(TAG, "Photo for %s: HTTP %d", sci, status);
+        return PHOTO_FAIL_RETRY_MS;
+    }
+    if (jpeg->len < 4 || (uint8_t)jpeg->buf[0] != 0xFF || (uint8_t)jpeg->buf[1] != 0xD8) {
+        ESP_LOGI(TAG, "The photo for %s isn't a JPEG", sci); /* a PNG or SVG thumbnail */
+        free(jpeg->buf);
+        return PHOTO_NONE_RETRY_MS;
+    }
+    return 0;
+}
+
+/* ---- Handing it to the screens (with the LVGL lock held) ---- */
+
+static void publish(void)
+{
+    if (s_today) {
+        s_today->latest.photo = photo_of(s_today->latest_sci);
+        for (int i = 0; i < s_today->top_n; i++) {
+            s_today->top[i].photo = photo_of(s_today->top_sci[i]);
+        }
+    }
+    for (int i = 0; s_facts && i < s_facts->n; i++) {
+        s_facts->facts[i].photo = photo_of(s_facts->sci[i]);
+    }
+    s_live = (birdy_live_t){
+        .latest = s_today && s_today->has_latest ? &s_today->latest : NULL,
+        .today = s_today && s_today->has_today ? &s_today->today : NULL,
+        .top = s_today ? s_today->top : NULL,
+        .top_n = s_today ? s_today->top_n : 0,
+        .facts = s_facts ? s_facts->facts : NULL,
+        .fact_n = s_facts ? s_facts->n : 0,
+        .unreachable_since = s_unreachable && s_since[0] ? s_since : NULL,
+    };
+    screens_set_live(&s_live);
+}
+
+/* The next bird whose photo is missing and due a try, or NULL. */
+static const char *photo_due(void)
+{
+    const char *want[1 + BIRDY_TOP + MAX_FACTS];
+    int n = 0;
+    lv_lock();
+    if (s_today) {
+        want[n++] = s_today->latest_sci;
+        for (int i = 0; i < s_today->top_n; i++) {
+            want[n++] = s_today->top_sci[i];
+        }
+    }
+    for (int i = 0; s_facts && i < s_facts->n; i++) {
+        want[n++] = s_facts->sci[i];
+    }
+    const char *due = NULL;
+    for (int i = 0; i < n && !due; i++) {
+        if (!want[i]) {
+            continue;
+        }
+        const photo_t *p = photo_find(want[i]);
+        if (!p || (!p->jpeg && now_ms() >= p->retry_at_ms)) {
+            due = want[i];
+        }
+    }
+    lv_unlock();
+    return due;
+}
+
+static void fetch_photos(void)
+{
+    char sci[64];
+    for (int i = 0; i < 3; i++) { /* a few at a time, between reads of Birdy */
+        const char *due = photo_due();
+        if (!due) {
+            return;
+        }
+        snprintf(sci, sizeof(sci), "%s", due); /* the snapshot may change while fetching */
+        body_t jpeg = {0};
+        const int64_t retry = fetch_photo(sci, &jpeg);
+        lv_lock();
+        photo_t *p = photo_slot(sci);
+        if (p) {
+            free(p->jpeg); /* no screen holds it: they decode it as they're built */
+            *p = (photo_t){.used = ++s_tick};
+            snprintf(p->sci, sizeof(p->sci), "%s", sci);
+            if (retry == 0) {
+                p->jpeg = heap_caps_realloc(jpeg.buf, jpeg.len, MALLOC_CAP_SPIRAM);
+                p->size = jpeg.len;
+                jpeg.buf = NULL;
+                ESP_LOGI(TAG, "Photo for %s: %u bytes", sci, (unsigned)p->size);
+            } else {
+                p->retry_at_ms = now_ms() + retry;
+            }
+            if (retry == 0) {
+                publish(); /* show it */
+            }
+        }
+        lv_unlock();
+        free(jpeg.buf);
+    }
+}
+
+/* ---- Reading Birdy ---- */
+
+static bool read_today(void)
+{
+    char url[192];
+    snprintf(url, sizeof(url), "%s/api/today", s_base);
+    body_t b;
+    const int status = http_get(url, &b, 256 * 1024, 10000);
+    if (status != 200) {
+        ESP_LOGW(TAG, "/api/today: %s %d", status < 0 ? "no answer" : "HTTP", status);
+        return false;
+    }
+    lv_lock();
+    today_t *t = parse_today(b.buf, s_today);
+    lv_unlock();
+    free(b.buf);
+    if (!t) {
+        ESP_LOGW(TAG, "/api/today: not the JSON expected");
+        return false;
+    }
+    lv_lock();
+    today_t *old = s_today;
+    s_today = t;
+    s_unreachable = false;
+    snprintf(s_since, sizeof(s_since), "%s", t->since);
+    publish();
+    lv_unlock();
+    free(old);
+    return true;
+}
+
+static bool read_facts(void)
+{
+    char url[192];
+    snprintf(url, sizeof(url), "%s/api/insights", s_base);
+    body_t b;
+    const int status = http_get(url, &b, 1024 * 1024, 20000);
+    if (status != 200) {
+        ESP_LOGW(TAG, "/api/insights: %s %d", status < 0 ? "no answer" : "HTTP", status);
+        return status == 404; /* an older Birdy without facts: don't keep asking */
+    }
+    facts_t *f = parse_facts(b.buf);
+    free(b.buf);
+    if (!f) {
+        return true; /* no facts in this version */
+    }
+    ESP_LOGI(TAG, "%d facts", f->n);
+    lv_lock();
+    facts_t *old = s_facts;
+    s_facts = f;
+    publish();
+    lv_unlock();
+    free(old);
+    return true;
+}
+
+/* Before the first data: what the screen says, from how far it has got. */
+static void show_progress(void)
+{
+    char title[64];
+    char detail[256];
+    const char *eyebrow = net_state() == NET_CONNECTED ? "BIRDY" : "WI-FI";
+    switch (net_state()) {
+    case NET_NOT_FOUND:
+        snprintf(title, sizeof(title), "Can't find the Wi-Fi");
+        snprintf(detail, sizeof(detail),
+                 "Nothing called \u201c%s\u201d is in range. The display needs 2.4 GHz Wi-Fi: check the name on the "
+                 "settings card.",
+                 s_wifi);
+        break;
+    case NET_REFUSED:
+        snprintf(title, sizeof(title), "The Wi-Fi said no");
+        snprintf(detail, sizeof(detail),
+                 "\u201c%s\u201d wouldn't let the display join. Check the password on the settings card.", s_wifi);
+        break;
+    case NET_JOINING:
+        snprintf(title, sizeof(title), "Joining the Wi-Fi\u2026");
+        snprintf(detail, sizeof(detail), "Connecting to \u201c%s\u201d.", s_wifi);
+        break;
+    default:
+        if (!s_base[0]) {
+            snprintf(title, sizeof(title), "Where's Birdy?");
+            snprintf(detail, sizeof(detail),
+                     "Add Birdy's address to the settings card, as birdy = http://birdnetpi.local:3001");
+        } else if (s_misses == 0) {
+            snprintf(title, sizeof(title), "Looking for Birdy\u2026");
+            snprintf(detail, sizeof(detail), "At %s", s_base);
+        } else {
+            snprintf(title, sizeof(title), "Birdy isn't answering");
+            snprintf(detail, sizeof(detail),
+                     "Nothing from %s yet. Is Birdy running, and is the address on the settings card right?", s_base);
+        }
+    }
+    lv_lock();
+    screens_set_status(eyebrow, title, detail);
+    lv_unlock();
+}
+
+static void task(void *arg)
+{
+    int64_t next_today = 0;
+    int64_t next_facts = 0;
+    while (true) {
+        if (s_last_ok_ms < 0) {
+            show_progress();
+        }
+        if (net_state() != NET_CONNECTED || !s_base[0]) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+        if (now_ms() >= next_today) {
+            next_today = now_ms() + TODAY_EVERY_MS;
+            if (read_today()) {
+                s_misses = 0;
+                s_last_ok_ms = now_ms();
+            } else if (++s_misses >= UNREACHABLE_AFTER && s_today && !s_unreachable) {
+                ESP_LOGW(TAG, "Can't reach Birdy: showing the last data, from %s", s_since);
+                lv_lock();
+                s_unreachable = true;
+                publish();
+                lv_unlock();
+            }
+        }
+        if (s_last_ok_ms >= 0 && now_ms() >= next_facts) {
+            next_facts = now_ms() + (read_facts() ? FACTS_EVERY_MS : 60 * 1000);
+        }
+        if (s_last_ok_ms >= 0) {
+            fetch_photos();
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
+void birdy_start(const char *base_url, const char *wifi_name)
+{
+    snprintf(s_base, sizeof(s_base), "%s", base_url);
+    snprintf(s_wifi, sizeof(s_wifi), "%s", wifi_name);
+    /* TLS and JSON want a deep stack. Internal RAM is scarce (the display's DMA buffers), so it's
+     * in PSRAM: fine for a task that never writes to flash. */
+    if (xTaskCreatePinnedToCoreWithCaps(task, "birdy", 12 * 1024, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        ESP_LOGE(TAG, "Can't start reading Birdy: no memory for the task");
+    }
+}
+
+void birdy_print_status(void)
+{
+    static const char *NET[] = {"joining", "connected", "network not found", "refused (password?)"};
+    printf("Wi-Fi: %s, %s %s\n", s_wifi, NET[net_state()], net_address());
+    printf("Birdy: %s\n", s_base[0] ? s_base : "(not set)");
+    if (s_last_ok_ms < 0) {
+        printf("Not reached yet (%d misses)\n", s_misses);
+    } else {
+        printf("Last reached %lld s ago%s; %d misses since\n", (now_ms() - s_last_ok_ms) / 1000,
+               s_unreachable ? " (showing as unreachable)" : "", s_misses);
+    }
+    lv_lock();
+    if (s_today) {
+        printf("Latest: %s at %s; today %d (usually %d), %d species; top %d\n",
+               s_today->latest.common_name ? s_today->latest.common_name : "-",
+               s_today->latest.time ? s_today->latest.time : "-", s_today->today.detections,
+               s_today->today.usual_detections, s_today->today.species, s_today->top_n);
+    }
+    printf("Facts: %d\n", s_facts ? s_facts->n : 0);
+    int photos = 0;
+    size_t bytes = 0;
+    for (int i = 0; i < PHOTOS; i++) {
+        if (s_photos[i].jpeg) {
+            photos++;
+            bytes += s_photos[i].size;
+        }
+    }
+    lv_unlock();
+    printf("Photos: %d (%u KB)\n", photos, (unsigned)(bytes / 1024));
+    printf("Free: %u KB internal (largest block %u KB), %u KB PSRAM\n",
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+}

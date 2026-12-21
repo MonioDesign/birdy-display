@@ -1,5 +1,9 @@
 /* Moving between the screens: by swipe through the day screens, or by name from the console.
  *
+ * The screens show Birdy's data once there is some (screens_set_live), and are rebuilt each time it
+ * changes; before that, a status screen says how far the display has got. The console can still show
+ * any screen from the sample data until the first data arrives.
+ *
  * A change of screen is a straight cut, or (`transition dip` in the console) a dip through black:
  * the panel dims (Birdy's fast motion), the new screen is drawn while it's dark, and it comes back
  * up (base motion). Only the panel's brightness changes, so the dip is smooth; a cross-fade in
@@ -7,8 +11,11 @@
  * can't do quickly enough. */
 #include <string.h>
 
+#include <stdio.h>
+
 #include "display.h"
 #include "esp_log.h"
+#include "live.h"
 #include "sample.h"
 #include "screens.h"
 #include "theme.h"
@@ -26,6 +33,7 @@ static const char *NAMES[SCREEN_COUNT] = {
     [SCREEN_OUT_OF_REACH] = "out-of-reach",
     [SCREEN_SETUP] = "setup",
     [SCREEN_NIGHT] = "night",
+    [SCREEN_STATUS] = "status",
 };
 
 static screen_id_t s_current = SCREEN_JUST_HEARD; /* showing, or about to be */
@@ -34,8 +42,63 @@ static bool s_dimming;                             /* dimming down, to show s_cu
 static uint32_t s_t0;                              /* when the change began, for the log */
 static int32_t s_dim = 255;                        /* where the dip has got to */
 
+static const birdy_live_t *s_live; /* Birdy's data, or NULL before the first */
+static int s_fact;                 /* which of the facts the fact screen shows */
+static char s_status[3][192];      /* the status screen's eyebrow, title and detail */
+
+/* Nothing heard yet: a Birdy with no detections at all. */
+static lv_obj_t *nothing_yet(const char *eyebrow, const char *title)
+{
+    return screen_status_create(eyebrow, title, "Birdy hasn't heard anything yet. Birds will appear here as they're heard.");
+}
+
+/* With Birdy's data: the screen, or NULL to fall back to the sample. */
+static lv_obj_t *build_live(screen_id_t id)
+{
+    const birdy_live_t *l = s_live;
+    birdy_latest_t latest = l->latest ? *l->latest : (birdy_latest_t){0};
+    if (l->unreachable_since) {
+        latest.minutes_ago = -1; /* "1 min ago" would stay frozen while Birdy is away: the time alone */
+    }
+    switch (id) {
+    case SCREEN_JUST_HEARD:
+        return l->latest ? screen_just_heard_create(&latest, l->unreachable_since)
+                         : nothing_yet("JUST HEARD", "Nothing heard yet");
+    case SCREEN_OUT_OF_REACH:
+        if (!l->latest) {
+            return NULL;
+        }
+        latest.minutes_ago = -1;
+        return screen_just_heard_create(&latest, l->unreachable_since ? l->unreachable_since : "--:--");
+    case SCREEN_TODAY:
+        return l->today ? screen_today_create(l->today) : nothing_yet("TODAY SO FAR", "Nothing heard yet");
+    case SCREEN_TOP_FIVE:
+        return screen_top_five_create(l->top, l->top_n);
+    case SCREEN_FACT:
+        return l->fact_n ? screen_fact_create(&l->facts[s_fact % l->fact_n]) : NULL;
+    case SCREEN_FACT_BIRD:
+        /* From the console: the next fact about one bird */
+        for (int i = 0; i < l->fact_n; i++) {
+            const birdy_fact_t *f = &l->facts[(s_fact + i) % l->fact_n];
+            if (f->common_name) {
+                return screen_fact_create(f);
+            }
+        }
+        return NULL;
+    default:
+        return NULL;
+    }
+}
+
 static lv_obj_t *build(screen_id_t id)
 {
+    if (id == SCREEN_STATUS) {
+        return screen_status_create(s_status[0][0] ? s_status[0] : NULL, s_status[1], s_status[2][0] ? s_status[2] : NULL);
+    }
+    lv_obj_t *scr = s_live ? build_live(id) : NULL;
+    if (scr) {
+        return scr;
+    }
     switch (id) {
     case SCREEN_JUST_HEARD:
         return screen_just_heard_create(sample_latest(), NULL);
@@ -78,7 +141,9 @@ static void load(screen_id_t id)
 {
     const uint32_t t0 = esp_log_timestamp();
     lv_obj_t *scr = build(id);
-    lv_obj_add_event_cb(scr, on_gesture, LV_EVENT_GESTURE, NULL);
+    if (id != SCREEN_STATUS) { /* no swiping from "joining the Wi-Fi" into sample data */
+        lv_obj_add_event_cb(scr, on_gesture, LV_EVENT_GESTURE, NULL);
+    }
     lv_screen_load_anim(scr, LV_SCREEN_LOAD_ANIM_NONE, 0, 0, true);
     ESP_LOGI(TAG, "%s (built in %lu ms)", NAMES[id], (unsigned long)(esp_log_timestamp() - t0));
 }
@@ -165,8 +230,61 @@ screen_id_t screens_current(void)
     return s_current;
 }
 
+/* Whether a swipe stops at this day screen. With Birdy's data, the facts are one screen that moves
+ * on to the next fact each time it's shown, and only if Birdy has facts. */
+static bool in_swipe(screen_id_t id)
+{
+    if (!s_live) {
+        return true;
+    }
+    if (id == SCREEN_FACT_BIRD) {
+        return false;
+    }
+    return id != SCREEN_FACT || s_live->fact_n > 0;
+}
+
 void screens_step(int step)
 {
-    const int at = s_current < SCREEN_DAY_COUNT ? s_current : 0;
-    screens_show((screen_id_t)((at + step + SCREEN_DAY_COUNT) % SCREEN_DAY_COUNT));
+    int at = s_current < SCREEN_DAY_COUNT ? s_current : 0;
+    for (int i = 0; i < SCREEN_DAY_COUNT; i++) {
+        at = (at + step + SCREEN_DAY_COUNT) % SCREEN_DAY_COUNT;
+        if (in_swipe(at)) {
+            break;
+        }
+    }
+    if (at == SCREEN_FACT && s_live) {
+        s_fact++;
+    }
+    screens_show((screen_id_t)at);
+}
+
+void screens_set_live(const birdy_live_t *live)
+{
+    const bool first = !s_live;
+    s_live = live;
+    if (first) {
+        ESP_LOGI(TAG, "Birdy's data has arrived");
+        screens_show(SCREEN_JUST_HEARD);
+    } else if (s_current < SCREEN_DAY_COUNT || s_current == SCREEN_OUT_OF_REACH) {
+        if (!s_dimming) {
+            load(s_current); /* the same screen, up to date: a cut, even when changes dip */
+        }
+    }
+}
+
+void screens_set_status(const char *eyebrow, const char *title, const char *detail)
+{
+    const char *parts[3] = {eyebrow, title, detail};
+    bool changed = false; /* only when it says something new, so the console can show other screens */
+    for (int i = 0; i < 3; i++) {
+        char part[sizeof(s_status[i])];
+        snprintf(part, sizeof(part), "%s", parts[i] ? parts[i] : "");
+        if (strcmp(part, s_status[i]) != 0) {
+            strcpy(s_status[i], part);
+            changed = true;
+        }
+    }
+    if (changed && !s_live) {
+        screens_show(SCREEN_STATUS);
+    }
 }

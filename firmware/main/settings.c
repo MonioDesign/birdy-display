@@ -1,0 +1,243 @@
+#include "settings.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bsp/esp32_s3_touch_amoled_2_16.h"
+#include "cJSON.h"
+#include "esp_log.h"
+#include "esp_vfs_fat.h"
+#include "nvs.h"
+
+static const char *TAG = "settings";
+static const char *NS = "settings";
+static settings_t s;
+static char s_mistake[200];
+
+#define CARD_PATH BSP_SD_MOUNT_POINT "/" SETTINGS_FILE
+#define MAX_FILE 4096
+
+/* What a card without settings gets, to fill in on a computer and put back. Birdy's own default
+ * address is filled in, as an example of the form and in case it's right. */
+static const char TEMPLATE[] = "{\n"
+                               "  \"wifi\": {\n"
+                               "    \"name\": \"\",\n"
+                               "    \"password\": \"\"\n"
+                               "  },\n"
+                               "  \"birdy\": \"http://birdnetpi.local:3001\"\n"
+                               "}\n";
+
+static void load_str(nvs_handle_t h, const char *key, char *out, size_t len)
+{
+    size_t n = len;
+    if (nvs_get_str(h, key, out, &n) != ESP_OK) {
+        out[0] = '\0';
+    }
+}
+
+static void load(void)
+{
+    memset(&s, 0, sizeof(s));
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
+        return; /* nothing saved yet */
+    }
+    load_str(h, "wifi_name", s.wifi_name, sizeof(s.wifi_name));
+    load_str(h, "wifi_pass", s.wifi_password, sizeof(s.wifi_password));
+    load_str(h, "birdy", s.birdy, sizeof(s.birdy));
+    load_str(h, "message", s.message, sizeof(s.message));
+    nvs_close(h);
+}
+
+static void save(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) {
+        ESP_LOGE(TAG, "Can't open NVS to save the settings");
+        return;
+    }
+    nvs_set_str(h, "wifi_name", s.wifi_name);
+    nvs_set_str(h, "wifi_pass", s.wifi_password);
+    nvs_set_str(h, "birdy", s.birdy);
+    nvs_set_str(h, "message", s.message);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void mistake(const char *fmt, const char *what)
+{
+    snprintf(s_mistake, sizeof(s_mistake), fmt, what);
+    ESP_LOGW(TAG, "%s", s_mistake);
+}
+
+/* One setting: a string, into `out` if it isn't blank. False (with the mistake noted) if it's
+ * there but isn't a string, or is too long. Never logs the value. */
+static bool take(const cJSON *parent, const char *key, const char *label, char *out, size_t len)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(parent, key);
+    if (!v || cJSON_IsNull(v)) {
+        return true;
+    }
+    if (!cJSON_IsString(v)) {
+        /* "password": 0123 would lose its leading zero as a number */
+        mistake("%s needs quotes around it, like \"this\".", label);
+        return false;
+    }
+    if (!v->valuestring[0]) {
+        return true; /* left blank: keep what was saved */
+    }
+    if (strlen(v->valuestring) >= len) {
+        snprintf(s_mistake, sizeof(s_mistake), "%s is too long: it can be at most %u characters.", label,
+                 (unsigned)(len - 1));
+        ESP_LOGW(TAG, "%s", s_mistake);
+        return false;
+    }
+    strcpy(out, v->valuestring);
+    return true;
+}
+
+/* Birdy's address as the client wants it: with http://, without a trailing slash. */
+static void tidy_address(char *a, size_t len)
+{
+    size_t n = strlen(a);
+    while (n > 0 && a[n - 1] == '/') {
+        a[--n] = '\0';
+    }
+    if (n > 0 && !strstr(a, "://")) { /* "birdnetpi.local:3001" is fine too */
+        char with[128];
+        snprintf(with, sizeof(with), "http://%.*s", (int)(sizeof(with) - 8), a);
+        snprintf(a, len, "%s", with);
+    }
+}
+
+static int line_of(const char *text, const char *at)
+{
+    int line = 1;
+    for (const char *p = text; p < at && *p; p++) {
+        line += *p == '\n';
+    }
+    return line;
+}
+
+/* Read the file into the settings. False, with the mistake noted, if it isn't right. */
+static bool parse(char *text)
+{
+    if (!strncmp(text, "\xEF\xBB\xBF", 3)) {
+        memmove(text, text + 3, strlen(text + 3) + 1); /* a byte order mark, as some editors write */
+    }
+    /* TextEdit turns " into “ and ” as you type. JSON needs the plain ones. */
+    if (strstr(text, "\xE2\x80\x9C") || strstr(text, "\xE2\x80\x9D")) {
+        mistake("%s has curly quotes (\xE2\x80\x9C \xE2\x80\x9D). Retype them as straight ones (\"), with "
+                "TextEdit's Edit > Substitutions > Smart Quotes off.",
+                SETTINGS_FILE);
+        return false;
+    }
+    if (strstr(text, "{\\rtf")) {
+        mistake("%s was saved as rich text. In TextEdit, choose Format > Make Plain Text and save it again.",
+                SETTINGS_FILE);
+        return false;
+    }
+    const char *end = NULL;
+    cJSON *root = cJSON_ParseWithOpts(text, &end, false);
+    if (!cJSON_IsObject(root)) {
+        char where[80];
+        snprintf(where, sizeof(where), "%s has a mistake near line %d", SETTINGS_FILE,
+                 end ? line_of(text, end) : 1);
+        mistake("%s: perhaps a missing comma, quote or bracket.", where);
+        cJSON_Delete(root);
+        return false;
+    }
+
+    settings_t next = s;
+    const cJSON *wifi = cJSON_GetObjectItemCaseSensitive(root, "wifi");
+    bool ok = true;
+    if (wifi && !cJSON_IsObject(wifi)) {
+        mistake("%s", "\"wifi\" should hold the name and password in { }, as in the example.");
+        ok = false;
+    }
+    ok = ok && take(wifi, "name", "The Wi-Fi's name", next.wifi_name, sizeof(next.wifi_name));
+    ok = ok && take(wifi, "password", "The Wi-Fi's password", next.wifi_password, sizeof(next.wifi_password));
+    ok = ok && take(root, "birdy", "Birdy's address", next.birdy, sizeof(next.birdy));
+    ok = ok && take(root, "message", "The message", next.message, sizeof(next.message));
+    if (ok) {
+        tidy_address(next.birdy, sizeof(next.birdy));
+        const cJSON *item;
+        cJSON_ArrayForEach(item, root)
+        {
+            if (strcmp(item->string, "wifi") && strcmp(item->string, "birdy") && strcmp(item->string, "message")) {
+                ESP_LOGW(TAG, "Ignoring an unknown setting: %s", item->string);
+            }
+        }
+        s = next;
+    }
+    memset(&next, 0, sizeof(next));
+    cJSON_Delete(root);
+    return ok;
+}
+
+static settings_card_t read_card(void)
+{
+    if (bsp_sdcard_mount() != ESP_OK) {
+        ESP_LOGI(TAG, "No card");
+        return SETTINGS_CARD_NONE;
+    }
+    settings_card_t result = SETTINGS_CARD_NONE;
+    FILE *f = fopen(CARD_PATH, "r");
+    if (f) {
+        char *text = calloc(1, MAX_FILE + 2);
+        const size_t n = text ? fread(text, 1, MAX_FILE + 1, f) : 0;
+        fclose(f);
+        if (!text) {
+            ESP_LOGE(TAG, "No memory to read the card");
+        } else if (n > MAX_FILE) {
+            mistake("%s is too big to be the settings file.", SETTINGS_FILE);
+            result = SETTINGS_CARD_MISTAKE;
+        } else if (parse(text)) {
+            save();
+            result = SETTINGS_CARD_READ;
+            ESP_LOGI(TAG, "Read %s from the card", SETTINGS_FILE);
+        } else {
+            result = SETTINGS_CARD_MISTAKE;
+        }
+        if (text) {
+            memset(text, 0, MAX_FILE + 2); /* it held the password */
+            free(text);
+        }
+    } else if ((f = fopen(CARD_PATH, "w"))) {
+        fputs(TEMPLATE, f);
+        fclose(f);
+        result = SETTINGS_CARD_TEMPLATE;
+        ESP_LOGI(TAG, "The card had no %s: wrote one to fill in", SETTINGS_FILE);
+    } else {
+        ESP_LOGW(TAG, "Can't read or write %s on the card", SETTINGS_FILE);
+    }
+    esp_vfs_fat_sdcard_unmount(BSP_SD_MOUNT_POINT, bsp_sdcard); /* the board package doesn't declare its own */
+    bsp_sdcard = NULL;
+    return result;
+}
+
+settings_card_t settings_init(void)
+{
+    load();
+    settings_card_t card = read_card();
+    /* Never the password itself, only whether there is one */
+    ESP_LOGI(TAG, "Wi-Fi \"%s\" (%s), Birdy %s", s.wifi_name, s.wifi_password[0] ? "with a password" : "open",
+             s.birdy[0] ? s.birdy : "(not set)");
+    return card;
+}
+
+const settings_t *settings_get(void)
+{
+    return &s;
+}
+
+bool settings_have_wifi(void)
+{
+    return s.wifi_name[0] != '\0';
+}
+
+const char *settings_mistake(void)
+{
+    return s_mistake[0] ? s_mistake : NULL;
+}
