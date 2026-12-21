@@ -25,7 +25,8 @@ static const char TEMPLATE[] = "{\n"
                                "    \"name\": \"\",\n"
                                "    \"password\": \"\"\n"
                                "  },\n"
-                               "  \"birdy\": \"http://birdnetpi.local:3001\"\n"
+                               "  \"birdy\": \"http://birdnetpi.local:3001\",\n"
+                               "  \"bedtime\": \"22:30\"\n"
                                "}\n";
 
 static void load_str(nvs_handle_t h, const char *key, char *out, size_t len)
@@ -47,6 +48,7 @@ static void load(void)
     load_str(h, "wifi_pass", s.wifi_password, sizeof(s.wifi_password));
     load_str(h, "birdy", s.birdy, sizeof(s.birdy));
     load_str(h, "message", s.message, sizeof(s.message));
+    load_str(h, "bedtime", s.bedtime, sizeof(s.bedtime));
     nvs_close(h);
 }
 
@@ -61,6 +63,7 @@ static void save(void)
     nvs_set_str(h, "wifi_pass", s.wifi_password);
     nvs_set_str(h, "birdy", s.birdy);
     nvs_set_str(h, "message", s.message);
+    nvs_set_str(h, "bedtime", s.bedtime);
     nvs_commit(h);
     nvs_close(h);
 }
@@ -109,6 +112,21 @@ static void tidy_address(char *a, size_t len)
         snprintf(with, sizeof(with), "http://%.*s", (int)(sizeof(with) - 8), a);
         snprintf(a, len, "%s", with);
     }
+}
+
+/* A 24-hour time, written back as "07:30" ("7:30" is fine too). False if it isn't one. */
+static bool tidy_time(char *t, size_t len)
+{
+    int h, m;
+    char extra;
+    if (!t[0]) {
+        return true;
+    }
+    if (sscanf(t, "%d:%d%c", &h, &m, &extra) != 2 || h < 0 || h > 23 || m < 0 || m > 59) {
+        return false;
+    }
+    snprintf(t, len, "%02d:%02d", h, m);
+    return true;
 }
 
 static int line_of(const char *text, const char *at)
@@ -160,12 +178,23 @@ static bool parse(char *text)
     ok = ok && take(wifi, "password", "The Wi-Fi's password", next.wifi_password, sizeof(next.wifi_password));
     ok = ok && take(root, "birdy", "Birdy's address", next.birdy, sizeof(next.birdy));
     ok = ok && take(root, "message", "The message", next.message, sizeof(next.message));
+    char bedtime[16] = "";
+    ok = ok && take(root, "bedtime", "The bedtime", bedtime, sizeof(bedtime));
+    if (ok && !tidy_time(bedtime, sizeof(bedtime))) {
+        mistake("%s", "The bedtime should be a 24-hour time in quotes, like \"22:30\".");
+        ok = false;
+    }
+    if (ok && bedtime[0]) {
+        memcpy(next.bedtime, bedtime, sizeof(next.bedtime) - 1); /* "07:30", tidied to five */
+        next.bedtime[sizeof(next.bedtime) - 1] = '\0';
+    }
     if (ok) {
         tidy_address(next.birdy, sizeof(next.birdy));
         const cJSON *item;
         cJSON_ArrayForEach(item, root)
         {
-            if (strcmp(item->string, "wifi") && strcmp(item->string, "birdy") && strcmp(item->string, "message")) {
+            if (strcmp(item->string, "wifi") && strcmp(item->string, "birdy") && strcmp(item->string, "message") &&
+                strcmp(item->string, "bedtime")) {
                 ESP_LOGW(TAG, "Ignoring an unknown setting: %s", item->string);
             }
         }
@@ -222,8 +251,9 @@ settings_card_t settings_init(void)
     load();
     settings_card_t card = read_card();
     /* Never the password itself, only whether there is one */
-    ESP_LOGI(TAG, "Wi-Fi \"%s\" (%s), Birdy %s", s.wifi_name, s.wifi_password[0] ? "with a password" : "open",
-             s.birdy[0] ? s.birdy : "(not set)");
+    ESP_LOGI(TAG, "Wi-Fi \"%s\" (%s), Birdy %s, bedtime %s", s.wifi_name,
+             s.wifi_password[0] ? "with a password" : "open", s.birdy[0] ? s.birdy : "(not set)",
+             s.bedtime[0] ? s.bedtime : "(the default)");
     return card;
 }
 

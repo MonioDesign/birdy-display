@@ -1,7 +1,7 @@
 file(GLOB UI_SRCS ui/*.c ui/generated/*.c ui/generated/fonts/*.c)
 
 idf_component_register(
-    SRCS main.c display.c orientation.c devconsole.c settings.c net.c birdy.c ${UI_SRCS}
+    SRCS main.c display.c orientation.c devconsole.c settings.c net.c birdy.c night.c ${UI_SRCS}
     INCLUDE_DIRS . ui ui/generated
     REQUIRES esp_lcd esp_driver_i2c esp_timer console mbedtls nvs_flash esp_wifi esp_netif esp_event
              esp_http_client json fatfs

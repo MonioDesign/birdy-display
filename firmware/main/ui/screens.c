@@ -9,6 +9,10 @@
  * Screens change on LVGL's next cycle (lv_async_call), never inside the touch's event: loading a
  * screen deletes the old one, and LVGL is still delivering the event to it.
  *
+ * At night (night.c) the screen is asleep: black, or the night screen when touched, and nothing
+ * moves it on. Day or night, every few minutes the whole layout moves a few pixels, so nothing
+ * stays on the same pixels of the AMOLED for hours.
+ *
  * The screens show Birdy's data once there is some (screens_set_live), and are rebuilt each time it
  * changes; before that, a status screen says how far the display has got. The console can still show
  * any screen from the sample data until the first data arrives.
@@ -43,6 +47,7 @@ static const char *NAMES[SCREEN_COUNT] = {
     [SCREEN_OUT_OF_REACH] = "out-of-reach",
     [SCREEN_SETUP] = "setup",
     [SCREEN_NIGHT] = "night",
+    [SCREEN_DARK] = "dark",
     [SCREEN_STATUS] = "status",
 };
 
@@ -61,6 +66,17 @@ static uint32_t s_shown_at;        /* lv_tick_get() when this screen was shown *
 static bool s_swiped;              /* this touch was a swipe, so it isn't a tap too */
 static char s_notable[96];         /* the notable bird last shown for: "Redwing 13:52" */
 static char s_status[3][192];      /* the status screen's eyebrow, title and detail */
+static bool s_asleep;              /* night: dark or the night screen, and nothing moves it on */
+static char s_night_now[6];        /* the night screen's time and when it wakes, from night.c */
+static char s_night_wake[6];
+
+/* Burn-in: the layout moves round these offsets, a step every few minutes. 4 px is a third of a
+ * millimetre, too little to see, and spreads every edge over nine places. */
+#define DRIFT_EVERY_MS (5 * 60 * 1000)
+static const int8_t DRIFT[][2] = {{0, 0}, {4, 0}, {4, 4}, {0, 4}, {-4, 4}, {-4, 0}, {-4, -4}, {0, -4}, {4, -4}};
+#define DRIFTS (int)(sizeof(DRIFT) / sizeof(DRIFT[0]))
+static int s_drift;
+static lv_timer_t *s_drift_timer;
 
 /* Nothing heard yet: a Birdy with no detections at all. */
 static lv_obj_t *nothing_yet(const char *eyebrow, const char *title)
@@ -131,7 +147,21 @@ static lv_obj_t *build(screen_id_t id)
     case SCREEN_SETUP:
         return screen_setup_create(SETUP_NETWORK);
     case SCREEN_NIGHT:
+        if (s_night_now[0]) {
+            const birdy_night_t night = {
+                .now = s_night_now,
+                .wake = s_night_wake[0] ? s_night_wake : NULL,
+                .today = s_live ? s_live->today : NULL,
+            };
+            return screen_night_create(&night);
+        }
         return screen_night_create(sample_night());
+    case SCREEN_DARK: {
+        /* Black, not the page colour: an AMOLED's black pixels are off */
+        lv_obj_t *dark = birdy_screen_create();
+        lv_obj_set_style_bg_color(dark, lv_color_black(), 0);
+        return dark;
+    }
     default:
         return NULL;
     }
@@ -146,6 +176,9 @@ typedef enum {
 
 static void go(void *what)
 {
+    if (s_asleep) {
+        return; /* the night screen stays until night.c lets it go dark */
+    }
     switch ((go_t)(intptr_t)what) {
     case GO_NEXT:
         screens_step(1);
@@ -223,10 +256,29 @@ static void dim_exec(void *var, int32_t v)
     display_set_dim((uint8_t)v);
 }
 
+static void load(screen_id_t id);
+
+/* Move the layout on a step, and show it moved. Runs in LVGL's timer, so it may change the screen. */
+static void drift_tick(lv_timer_t *t)
+{
+    s_drift = (s_drift + 1) % DRIFTS;
+    if (!s_dimming && s_current != SCREEN_DARK) {
+        load(s_current); /* the same screen, a few pixels over: a cut */
+    }
+}
+
 static void load(screen_id_t id)
 {
     const uint32_t t0 = esp_log_timestamp();
     lv_obj_t *scr = build(id);
+    if (!s_drift_timer) {
+        s_drift_timer = lv_timer_create(drift_tick, DRIFT_EVERY_MS, NULL);
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(scr); i++) {
+        lv_obj_t *child = lv_obj_get_child(scr, i);
+        lv_obj_set_style_translate_x(child, DRIFT[s_drift][0], 0);
+        lv_obj_set_style_translate_y(child, DRIFT[s_drift][1], 0);
+    }
     if (id != SCREEN_STATUS) { /* no swiping from "joining the Wi-Fi" into sample data */
         lv_obj_tree_walk(scr, bubble, NULL);
         lv_obj_add_event_cb(scr, on_touch, LV_EVENT_PRESSED, NULL);
@@ -287,6 +339,31 @@ void screens_show(screen_id_t id)
     lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
     lv_anim_set_completed_cb(&a, on_dark);
     lv_anim_start(&a);
+}
+
+void screens_sleep(void)
+{
+    s_asleep = true;
+    screens_show(SCREEN_DARK);
+}
+
+void screens_show_night(const char *now, const char *wake)
+{
+    s_asleep = true;
+    snprintf(s_night_now, sizeof(s_night_now), "%s", now ? now : "");
+    snprintf(s_night_wake, sizeof(s_night_wake), "%s", wake ? wake : "");
+    screens_show(SCREEN_NIGHT);
+}
+
+void screens_wake(void)
+{
+    s_asleep = false;
+    screens_show(s_live ? SCREEN_JUST_HEARD : SCREEN_STATUS);
+}
+
+bool screens_asleep(void)
+{
+    return s_asleep;
 }
 
 void screens_set_dip(bool dip)

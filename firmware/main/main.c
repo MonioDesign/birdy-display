@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "net.h"
+#include "night.h"
 #include "nvs_flash.h"
 #include "orientation.h"
 #include "settings.h"
@@ -70,10 +71,11 @@ void app_main(void)
     ESP_LOGI(TAG, "Showing the first screen at %d degrees (last restart: %s)", rotation * 90,
              devconsole_reset_reason());
 
+    const settings_t *s = settings_get();
+    night_start(s->bedtime, BRIGHTNESS_DEFAULT); /* before reading Birdy, which sets its clock */
     orientation_start();
     devconsole_start();
 
-    const settings_t *s = settings_get();
     if (card != SETTINGS_CARD_MISTAKE && settings_have_wifi()) {
         net_start(s->wifi_name, s->wifi_password);
         birdy_start(s->birdy, s->wifi_name);

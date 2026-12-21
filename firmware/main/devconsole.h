@@ -5,7 +5,8 @@
  *   accel                           the accelerometer and the rotation it asks for
  *   screen [name|next|prev]         show a screen, or list them
  *   transition cut|dip              how screens change
- *   birdy                           uptime, why it last restarted, the Wi-Fi, Birdy and memory */
+ *   birdy                           uptime, why it last restarted, the Wi-Fi, Birdy, memory, the night
+ *   night [HH:MM|off]               the clock and when it dims, sleeps and wakes; or pretend it's HH:MM */
 #pragma once
 
 void devconsole_start(void);

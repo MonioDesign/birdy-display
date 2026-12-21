@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <time.h>
 
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
@@ -17,6 +19,7 @@
 #include "freertos/task.h"
 #include "lvgl.h"
 #include "net.h"
+#include "night.h"
 #include "ui/live.h"
 #include "ui/screens.h"
 
@@ -32,6 +35,7 @@ static const char *TAG = "birdy";
 #define PHOTOS 32                           /* photos kept, 30 to 70 KB each, in PSRAM */
 #define MAX_FACTS 16
 #define POOL 8192                           /* each snapshot's strings */
+#define SUN_RETRY_MS (10 * 60 * 1000)       /* the sunset, when Birdy didn't answer */
 
 static char s_base[128];
 static char s_wifi[33];
@@ -41,12 +45,42 @@ static char s_wifi[33];
 typedef struct {
     char *buf;
     size_t len, cap, max;
+    time_t date; /* the Date header: when the server answered, UTC */
 } body_t;
+
+/* "Mon, 21 Dec 2026 15:12:03 GMT", as HTTP's Date header has it; 0 if it isn't that. */
+static time_t http_date(const char *s)
+{
+    static const char MONTHS[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char mon[4] = "";
+    struct tm tm = {0};
+    if (!s || sscanf(s, "%*3s, %d %3s %d %d:%d:%d", &tm.tm_mday, mon, &tm.tm_year, &tm.tm_hour, &tm.tm_min,
+                     &tm.tm_sec) != 6) {
+        return 0;
+    }
+    const char *m = strlen(mon) == 3 ? strstr(MONTHS, mon) : NULL;
+    if (!m || (m - MONTHS) % 3) {
+        return 0;
+    }
+    tm.tm_mon = (int)(m - MONTHS) / 3;
+    tm.tm_year -= 1900;
+    const time_t t = mktime(&tm); /* TZ is UTC (night.c) */
+    return t == (time_t)-1 ? 0 : t;
+}
 
 static esp_err_t on_http(esp_http_client_event_t *e)
 {
     body_t *b = e->user_data;
-    if (e->event_id != HTTP_EVENT_ON_DATA || !b) {
+    if (!b) {
+        return ESP_OK;
+    }
+    if (e->event_id == HTTP_EVENT_ON_HEADER) {
+        if (!strcasecmp(e->header_key, "Date")) {
+            b->date = http_date(e->header_value);
+        }
+        return ESP_OK;
+    }
+    if (e->event_id != HTTP_EVENT_ON_DATA) {
         return ESP_OK;
     }
     const int status = esp_http_client_get_status_code(e->client);
@@ -135,6 +169,8 @@ typedef struct {
     const char *top_sci[BIRDY_TOP];
     int top_n;
     char since[8]; /* Birdy's clock when it answered: "can't reach Birdy since" */
+    char date[11]; /* Birdy's local date, "2026-12-21" */
+    int chorus_min; /* when the dawn chorus usually starts, minutes after midnight, or -1 */
     pool_t pool;
     char chars[POOL];
 } today_t;
@@ -253,6 +289,23 @@ static today_t *parse_today(const char *json, const today_t *prev)
 
     const char *since = t->today.now ? t->today.now : t->latest.time;
     snprintf(t->since, sizeof(t->since), "%s", since ? since : "");
+    const char *date = str(root, "date");
+    snprintf(t->date, sizeof(t->date), "%s", date ? date : "");
+
+    /* The dawn chorus: usually this long before sunrise (the last week's median), with today's
+     * sunrise; or failing that, when it started today. For waking the screen tomorrow. */
+    const cJSON *chorus = item(root, "chorus");
+    const cJSON *sunrise = item(chorus, "sunrise"), *usual = item(chorus, "usualRelToSunrise");
+    const cJSON *onset = item(chorus, "onset");
+    t->chorus_min = -1;
+    if (cJSON_IsNumber(sunrise) && cJSON_IsNumber(usual)) {
+        t->chorus_min = (int)lround(sunrise->valuedouble + usual->valuedouble);
+    } else if (cJSON_IsNumber(onset)) {
+        t->chorus_min = (int)lround(onset->valuedouble);
+    }
+    if (t->chorus_min < 0 || t->chorus_min >= 24 * 60) {
+        t->chorus_min = -1;
+    }
     cJSON_Delete(root);
     return t;
 }
@@ -542,6 +595,7 @@ static bool read_today(void)
     lv_lock();
     today_t *t = parse_today(b.buf, s_today);
     lv_unlock();
+    const time_t answered = b.date;
     free(b.buf);
     if (!t) {
         ESP_LOGW(TAG, "/api/today: not the JSON expected");
@@ -553,6 +607,8 @@ static bool read_today(void)
     s_unreachable = false;
     snprintf(s_since, sizeof(s_since), "%s", t->since);
     publish();
+    night_set_clock(answered, t->date, t->today.now);
+    night_set_sun(-1, t->chorus_min);
     lv_unlock();
     free(old);
     return true;
@@ -581,6 +637,59 @@ static bool read_facts(void)
     lv_unlock();
     free(old);
     return true;
+}
+
+/* Today's sunset, once a day, for dimming at dusk. /api/series/days for the last few days, as
+ * today's may not be in yet; an older Birdy without it just means no dimming. */
+static char s_sun_date[11];  /* the day it was read for */
+static int64_t s_sun_next_ms;
+
+static void read_sun(void)
+{
+    char date[11];
+    lv_lock();
+    snprintf(date, sizeof(date), "%s", s_today ? s_today->date : "");
+    lv_unlock();
+    struct tm tm = {0};
+    if (!date[0] || !strcmp(date, s_sun_date) || now_ms() < s_sun_next_ms ||
+        sscanf(date, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) != 3) {
+        return;
+    }
+    tm.tm_year -= 1900;
+    tm.tm_mon -= 1;
+    tm.tm_hour = 12;
+    const time_t from = mktime(&tm) - 3 * 24 * 3600;
+    struct tm f;
+    gmtime_r(&from, &f);
+    char url[256];
+    snprintf(url, sizeof(url), "%s/api/series/days?from=%04d-%02d-%02d&to=%s", s_base, f.tm_year + 1900,
+             f.tm_mon + 1, f.tm_mday, date);
+    body_t b;
+    const int status = http_get(url, &b, 64 * 1024, 10000);
+    if (status < 0 || status >= 500) {
+        s_sun_next_ms = now_ms() + SUN_RETRY_MS;
+        return;
+    }
+    snprintf(s_sun_date, sizeof(s_sun_date), "%s", date); /* answered: not again today */
+    if (status != 200) {
+        ESP_LOGI(TAG, "No sunset from Birdy (HTTP %d): no dimming at dusk", status);
+        return;
+    }
+    cJSON *root = cJSON_Parse(b.buf);
+    free(b.buf);
+    int sunset = -1;
+    const cJSON *day;
+    cJSON_ArrayForEach(day, item(root, "days"))
+    {
+        const cJSON *v = item(day, "sunsetMin"); /* in date order: the last is the latest */
+        if (cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble < 24 * 60) {
+            sunset = (int)lround(v->valuedouble);
+        }
+    }
+    cJSON_Delete(root);
+    lv_lock();
+    night_set_sun(sunset, -1);
+    lv_unlock();
 }
 
 /* Before the first data: what the screen says, from how far it has got. */
@@ -649,6 +758,9 @@ static void task(void *arg)
                 publish();
                 lv_unlock();
             }
+        }
+        if (s_last_ok_ms >= 0) {
+            read_sun();
         }
         if (s_last_ok_ms >= 0 && now_ms() >= next_facts) {
             next_facts = now_ms() + (read_facts() ? FACTS_EVERY_MS : 60 * 1000);

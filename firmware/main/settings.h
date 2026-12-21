@@ -7,7 +7,8 @@
  *
  *     {
  *       "wifi": { "name": "Home", "password": "secret" },
- *       "birdy": "http://birdnetpi.local:3001"
+ *       "birdy": "http://birdnetpi.local:3001",
+ *       "bedtime": "22:30"
  *     }
  *
  * A value left as "" keeps the one saved before. A file that isn't right is reported on screen. */
@@ -22,6 +23,7 @@ typedef struct {
     char wifi_password[65];
     char birdy[128];         /* "http://birdnetpi.local:3001", no trailing slash */
     char message[200];       /* a note for the first screen, or empty */
+    char bedtime[6];         /* when the screen goes dark, "22:30"; empty for the default */
 } settings_t;
 
 typedef enum {

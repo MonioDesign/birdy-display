@@ -6,8 +6,9 @@ Waveshare ESP32-S3-Touch-AMOLED-2.16 and reads Birdy's API over the home Wi-Fi.
 
 **Where it is:** the firmware joins the Wi-Fi from a settings file on a microSD card, reads Birdy
 and shows the first version's screens in Birdy's look with its data and Wikipedia's photos: swipe
-between them, and the IMU turns them. Tested against Birdy's public release with made-up birds
-(`tools/fake_birdnet.py`). Not yet: night mode, burn-in care, playing recordings, the phone setup.
+between them, and the IMU turns them. It dims at dusk, sleeps from bedtime to the dawn chorus and
+moves its layout now and then for the AMOLED. Tested against Birdy's public release with made-up
+birds (`tools/fake_birdnet.py`). Not yet: playing recordings, the phone setup.
 Keep this file describing how things are: replace a section when what it says changes.
 
 ## Repository
@@ -18,12 +19,13 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/main/orientation.c` | QMI8658 accelerometer: which way up the device is |
 | `firmware/main/settings.c` | The settings card (`birdy-display.json`) into NVS; says on screen what's wrong with a bad file |
 | `firmware/main/net.c` | Joins the home Wi-Fi and keeps trying; tells "not found" from "refused" |
-| `firmware/main/birdy.c` | Reads Birdy (`/api/today`, `/api/insights`, `/api/images`), fetches the photos, hands it all to the screens |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy` |
+| `firmware/main/birdy.c` | Reads Birdy (`/api/today`, `/api/insights`, `/api/series/days`, `/api/images`), fetches the photos, hands it all to the screens |
+| `firmware/main/night.c` | The clock (Birdy's) and the night: dimmer from dusk, dark from bedtime to the dawn chorus |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night` |
 | `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
 | `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
 | `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
-| `firmware/main/ui/photo.[ch]` | Birds' photos: JPEG decoded once (`esp_new_jpeg`) and cut to fill a frame |
+| `firmware/main/ui/photo.[ch]` | Birds' photos: JPEG decoded once (`esp_new_jpeg`) and cut to fill a frame, from a quarter of the way down (heads are above the middle) |
 | `firmware/main/ui/live.h` | Birdy's data as the screens get it (`screens_set_live`) |
 | `firmware/main/ui/sample.c`, `main/sample/` | Sample data and photos, for the console before Birdy's data arrives (photo credits in `sample/CREDITS.md`) |
 | `firmware/main/ui/generated/` | Made by the scripts in `tools/`; never edit by hand |
@@ -113,10 +115,10 @@ behind that are in `orientation.c`.
 - **Setup is a file on a microSD card** (FAT32), read at every power-on and saved in NVS, so the
   card can then come out. `birdy-display.json` at the card's root:
   ```json
-  { "wifi": { "name": "…", "password": "…" }, "birdy": "http://birdnetpi.local:3001" }
+  { "wifi": { "name": "…", "password": "…" }, "birdy": "http://birdnetpi.local:3001", "bedtime": "22:30" }
   ```
-  JSON so that where a value starts and ends is exact; `""` keeps the saved value, `message` is
-  kept but not shown yet. A card without the file gets a template; a file that isn't right (curly
+  JSON so that where a value starts and ends is exact; `""` keeps the saved value, `bedtime` is
+  optional (22:30 without it), `message` is kept but not shown yet. A card without the file gets a template; a file that isn't right (curly
   quotes from TextEdit, a missing comma, an unquoted number, rich text) is explained on screen and
   the display doesn't join. Until Birdy's data arrives a status screen says how far it has got
   (no card, joining, the Wi-Fi not found or refusing the password, Birdy not answering). The
@@ -130,7 +132,21 @@ behind that are in `orientation.c`.
   30 to 70 KB) and fetched over HTTPS with the certificate bundle. 32 photos are kept in PSRAM. Some
   birds have none (`imageUrl` null): the screens leave an empty frame. After three missed reads
   (90 s) Just heard says "Can't reach Birdy since" Birdy's own last `soFar.cutoff`, and everything
-  else keeps the last data. The device has no clock of its own yet: times are Birdy's.
+  else keeps the last data. `/api/series/days` once a day gives the sunset.
+- **The clock is Birdy's:** each `/api/today` answer has the UTC time in its HTTP `Date` header and
+  Birdy's local time in `soFar.cutoff`, so the device runs its clock in UTC and takes the garden's
+  offset from Birdy, to the quarter hour. No time zone to set, summer time follows Birdy, and no
+  time server is needed. Until Birdy first answers there is no clock and no night.
+- **The night** (`night.c`): 70% by day; from dusk (sunset + 30 min) it fades
+  to 40%; at bedtime (`bedtime` on the card, 22:30 by default) it goes black, which on an AMOLED
+  is pixels off, until the dawn chorus: Birdy's `chorus`, sunrise plus the last week's usual start
+  against it (06:30 until Birdy says). Not at dusk itself: in winter that's 16:30, the whole
+  evening. Touched in the dark, the night screen comes up at 25% for 30 s; nothing swipes or
+  moves on while it's asleep. `night 23:10` in the console pretends it's that time, `night off`
+  goes back.
+- **Burn-in care:** besides the night and the idle rotation, every 5 minutes the whole layout moves
+  to the next of nine offsets within 4 px (a third of a millimetre), translating each screen's
+  children, so no edge stays on the same pixels.
 - **Memory:** internal RAM is the tight one (about 30 KB free): the display's draw buffers take
   77 KB of it. The Birdy task's stack, TLS and lwIP are in PSRAM, and Wi-Fi has 8 receive buffers
   rather than 16 (`sdkconfig.defaults`). Check with the console's `birdy` before adding anything big.
@@ -146,8 +162,8 @@ behind that are in `orientation.c`.
     is dropped if it doesn't fit.
   - **Out of reach:** Just heard with the last bird and "Can't reach Birdy since 10:12".
   - **Setup:** a QR code that joins the display's own "Birdy Display" Wi-Fi.
-  - **Night:** the screen sleeps after dusk and wakes for the dawn chorus. Touched, it shows a dim
-    clock, the day's totals against usual and when it wakes.
+  - **Night:** the screen sleeps from bedtime and wakes for the dawn chorus (see "The night").
+    Touched, it shows a dim clock, the day's totals against usual and when it wakes.
   - Swipe left and right through the day screens: Just heard, Today, Top five and a fact. On the
     fact, a tap or a swipe up shows the next fact, a swipe down the one before.
   - Left alone for a minute, it moves on every 30 s by itself (a new fact each time round), and
@@ -188,8 +204,11 @@ behind that are in `orientation.c`.
   - `soFar` {`detections`, `usualDetections`, `species`, `usualSpecies`}
   - `top[]` {`commonName`, `today`, `usualByNow`, `hours[]`}
   - `hours[]` {`hour`, `today`, `median`, `q1`, `q3`}
-  - `chorus`
+  - `chorus` {`onset`, `sunrise`, `relToSunrise`, `firstVoice`, `usualRelToSunrise`}, in minutes
+    after midnight; `date` and `soFar.cutoff` are Birdy's local date and time
 - `GET /api/insights` returns `facts` (ready-made sentences).
+- `GET /api/series/days?from=YYYY-MM-DD&to=YYYY-MM-DD` returns `days[]` {`date`, `detections`,
+  `species`, `chorusOnsetMin`, `sunriseMin`, `sunsetMin`, `firstVoice`}.
 - `GET /api/images/:scientificName` returns {`imageUrl`}, a Wikipedia thumbnail (HTTPS, outside the
   home network).
 - `GET /api/notifications/unread` covers watchlist alerts. `GET /api/weather/current`.
@@ -213,7 +232,8 @@ tools/.venv/bin/python tools/device.py screenshot shot.png   # what LVGL draws, 
 tools/.venv/bin/python tools/device.py run "screen today"    # show a screen; "screen" alone lists them
 tools/.venv/bin/python tools/device.py run "rotate 270"      # or 0, 90, 180, auto; also "brightness 40"
 tools/.venv/bin/python tools/device.py accel                 # the IMU and the rotation it asks for
-tools/.venv/bin/python tools/device.py run "birdy"           # uptime, last restart, Wi-Fi, Birdy, memory
+tools/.venv/bin/python tools/device.py run "birdy"           # uptime, last restart, Wi-Fi, Birdy, memory, night
+tools/.venv/bin/python tools/device.py run "night 23:10"     # pretend it's 23:10; "night off" for the real time
 tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log
 python3 tools/gen_tokens.py [path/to/birdy/frontend/src/styles/tokens.css]   # default: public repo
 tools/.venv/bin/python tools/gen_fonts.py                    # needs Node for npx lv_font_conv

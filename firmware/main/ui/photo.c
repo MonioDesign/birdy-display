@@ -116,7 +116,10 @@ lv_obj_t *photo_create(lv_obj_t *parent, const birdy_photo_t *photo, int32_t w, 
     lv_image_set_src(obj, img);
     lv_obj_add_event_cb(obj, free_image, LV_EVENT_DELETE, img);
     if (img->header.w >= w && img->header.h >= h) {
-        lv_obj_center(obj); /* big enough: centred, and the frame cuts it */
+        /* Big enough, and the frame cuts it: centred across, but from a quarter of the way down
+         * rather than half. A bird's head is usually above the middle of its photo, and a centred
+         * cut took the Wood-Pigeon's off. */
+        lv_obj_align(obj, LV_ALIGN_TOP_MID, 0, -(int32_t)(img->header.h - h) / 4);
     } else {
         lv_obj_set_size(obj, w, h); /* a small thumbnail: scaled up to cover */
         lv_image_set_inner_align(obj, LV_IMAGE_ALIGN_COVER);

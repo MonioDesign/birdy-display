@@ -29,6 +29,7 @@ typedef enum {
     SCREEN_OUT_OF_REACH = SCREEN_DAY_COUNT,
     SCREEN_SETUP,
     SCREEN_NIGHT,
+    SCREEN_DARK,   /* asleep: nothing lit (screens_sleep) */
     SCREEN_STATUS, /* what the display is doing, before Birdy's data (screens_set_status) */
     SCREEN_COUNT,
 } screen_id_t;
@@ -37,7 +38,7 @@ typedef enum {
  * Built from Birdy's data once there is some, from the sample data until then. */
 void screens_show(screen_id_t id);
 /* By name, as `screen <name>` in the console: just-heard, today, top-five, fact, fact-bird,
- * out-of-reach, setup, night, status. False if there is no such screen. */
+ * out-of-reach, setup, night, dark, status. False if there is no such screen. */
 bool screens_show_named(const char *name);
 const char *screens_name(screen_id_t id);
 screen_id_t screens_current(void);
@@ -49,6 +50,13 @@ void screens_step(int step);
 void screens_set_live(const birdy_live_t *live);
 /* Before Birdy's data: show the status screen, saying this. Does nothing once there is data. */
 void screens_set_status(const char *eyebrow, const char *title, const char *detail);
+
+/* The night (night.c). Asleep: nothing lit, or the night screen with the time `now` and when it
+ * wakes ("06:59"), and swipes and the idle rotation leave it alone. Awake: back to Just heard. */
+void screens_sleep(void);
+void screens_show_night(const char *now, const char *wake);
+void screens_wake(void);
+bool screens_asleep(void);
 
 /* How screens change: a straight cut (the default), or a dip through black. */
 void screens_set_dip(bool dip);

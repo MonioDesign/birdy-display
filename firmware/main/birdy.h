@@ -1,7 +1,8 @@
 /* Reading Birdy over the home Wi-Fi, and handing what it says to the screens.
  *
- * /api/today every 30 s, /api/insights every 15 minutes, and each bird's photo once (Birdy's
- * /api/images gives a Wikipedia thumbnail, fetched over HTTPS). GET requests only, and gently
+ * /api/today every 30 s (which also sets the clock and says when the dawn chorus starts: night.c),
+ * /api/insights every 15 minutes, /api/series/days once a day for the sunset, and each bird's photo
+ * once (Birdy's /api/images gives a Wikipedia thumbnail, fetched over HTTPS). GET requests only, and gently
  * (CLAUDE.md, ground rules). Anything missing from an older Birdy is left out, never an error; when
  * Birdy stops answering, the last good data stays, with the time it was last reached. */
 #pragma once

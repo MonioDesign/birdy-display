@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "lvgl.h"
 #include "mbedtls/base64.h"
+#include "night.h"
 #include "orientation.h"
 #include "ui/screens.h"
 
@@ -52,6 +53,20 @@ static int cmd_birdy(int argc, char **argv)
     const int64_t up_s = esp_timer_get_time() / 1000000;
     printf("Up %lldh %02lldm; last restart: %s\n", up_s / 3600, (up_s / 60) % 60, devconsole_reset_reason());
     birdy_print_status();
+    night_print_status();
+    return 0;
+}
+
+static int cmd_night(int argc, char **argv)
+{
+    if (argc >= 2) {
+        const bool real = !strcmp(argv[1], "off");
+        if (!night_pretend(real ? NULL : argv[1])) {
+            printf("night: a time like 23:10, or off (the clock comes from Birdy, so it must have answered)\n");
+            return 1;
+        }
+    }
+    night_print_status();
     return 0;
 }
 
@@ -196,6 +211,8 @@ void devconsole_start(void)
         {.command = "brightness", .help = "brightness 0-100", .func = cmd_brightness},
         {.command = "accel", .help = "The accelerometer and the rotation it asks for", .func = cmd_accel},
         {.command = "birdy", .help = "The Wi-Fi, Birdy's address and what it last said", .func = cmd_birdy},
+        {.command = "night", .help = "night [HH:MM|off]: the clock and the night, or pretend it's HH:MM",
+         .func = cmd_night},
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
         esp_console_cmd_register(&cmds[i]);
