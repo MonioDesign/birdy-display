@@ -155,7 +155,34 @@ lv_display_rotation_t display_get_rotation(void)
     return lv_display_get_rotation(s_disp);
 }
 
+static int s_percent;       /* the brightness setting */
+static uint8_t s_dim = 255;  /* how far a change of screen has dimmed it */
+
+/* The CO5300's brightness command (0x51), 0 to 255, sent as the board package does. It shares
+ * the bus with the frames, so it's sent under the LVGL lock, between flushes. */
+static void send_level(void)
+{
+    uint8_t level = (uint8_t)((s_percent * 255 / 100) * s_dim / 255);
+    lv_lock();
+    esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (0x51 << 8), &level, 1);
+    lv_unlock();
+}
+
 void display_set_brightness(int percent)
 {
-    bsp_display_brightness_set(percent < 0 ? 0 : (percent > 100 ? 100 : percent));
+    s_percent = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+    send_level();
+}
+
+int display_get_brightness(void)
+{
+    return s_percent;
+}
+
+void display_set_dim(uint8_t dim)
+{
+    if (dim != s_dim) {
+        s_dim = dim;
+        send_level();
+    }
 }

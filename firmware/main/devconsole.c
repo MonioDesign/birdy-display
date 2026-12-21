@@ -103,6 +103,20 @@ static int cmd_screen(int argc, char **argv)
     return 0;
 }
 
+static int cmd_transition(int argc, char **argv)
+{
+    if (argc >= 2 && (strcmp(argv[1], "cut") == 0 || strcmp(argv[1], "dip") == 0)) {
+        lv_lock();
+        screens_set_dip(argv[1][0] == 'd');
+        lv_unlock();
+    } else if (argc >= 2) {
+        printf("transition cut|dip\n");
+        return 1;
+    }
+    printf("Screens change with a %s\n", screens_get_dip() ? "dip through black" : "straight cut");
+    return 0;
+}
+
 static int cmd_brightness(int argc, char **argv)
 {
     if (argc != 2) {
@@ -143,6 +157,7 @@ void devconsole_start(void)
         {.command = "screenshot", .help = "The screen as base64 RGB565", .func = cmd_screenshot},
         {.command = "rotate", .help = "rotate 0|90|180|270|auto", .func = cmd_rotate},
         {.command = "screen", .help = "screen [name|next|prev]: show a screen, or list them", .func = cmd_screen},
+        {.command = "transition", .help = "transition [cut|dip]: how screens change", .func = cmd_transition},
         {.command = "brightness", .help = "brightness 0-100", .func = cmd_brightness},
         {.command = "accel", .help = "The accelerometer and the rotation it asks for", .func = cmd_accel},
     };

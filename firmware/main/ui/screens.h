@@ -29,7 +29,8 @@ typedef enum {
     SCREEN_COUNT,
 } screen_id_t;
 
-/* Show a screen, fading from the one before. For now every screen is built from sample data. */
+/* Show a screen, cutting or dipping through black from the one before (screens.c says why).
+ * For now every screen is built from sample data. */
 void screens_show(screen_id_t id);
 /* By name, as `screen <name>` in the console: just-heard, today, top-five, fact, fact-bird,
  * out-of-reach, setup, night. False if there is no such screen. */
@@ -38,3 +39,7 @@ const char *screens_name(screen_id_t id);
 screen_id_t screens_current(void);
 /* The next or previous day screen (`step` +1 or -1), as a swipe does. */
 void screens_step(int step);
+
+/* How screens change: a straight cut (the default), or a dip through black. */
+void screens_set_dip(bool dip);
+bool screens_get_dip(void);

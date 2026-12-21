@@ -23,5 +23,11 @@ esp_err_t display_start(lv_display_rotation_t rotation);
 void display_set_rotation(lv_display_rotation_t rotation);
 lv_display_rotation_t display_get_rotation(void);
 
-/* Panel brightness, 0 to 100. */
+/* Panel brightness, 0 to 100: the setting, which display_set_dim() leaves alone. */
 void display_set_brightness(int percent);
+int display_get_brightness(void);
+
+/* Dim the panel below its brightness setting, from 255 (not at all) to 0 (dark), for changing
+ * screens without redrawing: the panel's brightness changes at once, where a fade in LVGL would
+ * redraw the whole screen for every step. */
+void display_set_dim(uint8_t dim);

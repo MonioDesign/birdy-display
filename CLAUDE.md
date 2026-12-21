@@ -14,7 +14,7 @@ things are: replace a section when what it says changes.
 | `firmware/` | The ESP-IDF project. `main/main.c` starts everything |
 | `firmware/main/display.c` | Panel, touch and LVGL, with rotation done in software (see Display) |
 | `firmware/main/orientation.c` | QMI8658 accelerometer: which way up the device is |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `rotate`, `brightness`, `accel` |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel` |
 | `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
 | `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
 | `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
@@ -127,6 +127,11 @@ behind that are in `orientation.c`.
     clock, the day's totals against usual and when it wakes.
   - Swipe left and right through the day screens (Just heard, Today, Top five, the facts); the
     states are shown from the console (`screen out-of-reach`) until the data drives them.
+- **Screens change with a straight cut** (chosen on the glass). A full redraw takes about 100 ms
+  here (QSPI, software rotation, 40-line buffers), so LVGL's own fades and slides stutter. The
+  alternative, kept behind `transition dip` in the console, dips through black with the panel's
+  brightness (0x51: down in 120 ms, the new screen drawn while dark, up in 200 ms, Birdy's motion
+  tokens). Brightness changes go under the LVGL lock, as the command shares the bus with the frames.
 - **Releases** (later): GitHub Actions builds the firmware; an install page with ESP Web Tools flashes
   it from a browser; the device can update itself from the latest release over Wi-Fi.
 
