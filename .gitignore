@@ -1,0 +1,19 @@
+# Private notes and the vendor firmware backup
+CLAUDE.local.md
+factory-backup/
+
+# ESP-IDF build output (sdkconfig is generated from sdkconfig.defaults; dependencies.lock is kept
+# so everyone builds with the same component versions)
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# The tools' Python environment
+tools/.venv/
+__pycache__/
+
+# Editors and macOS
+.DS_Store
+.vscode/
+*.swp

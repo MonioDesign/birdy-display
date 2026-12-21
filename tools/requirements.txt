@@ -1,0 +1,4 @@
+fonttools==4.*
+brotli==1.*
+pyserial==3.*
+pillow==12.*

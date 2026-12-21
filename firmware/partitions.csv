@@ -1,0 +1,10 @@
+# 16 MB flash. Two app slots so the device can update itself over Wi-Fi later; the rest is a
+# file system for cached photos and recordings.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x6000
+otadata,  data, ota,      0xF000,   0x2000
+phy_init, data, phy,      0x11000,  0x1000
+ota_0,    app,  ota_0,    0x20000,  4M
+ota_1,    app,  ota_1,    ,         4M
+coredump, data, coredump, ,         64K
+storage,  data, spiffs,   ,         0x7D0000

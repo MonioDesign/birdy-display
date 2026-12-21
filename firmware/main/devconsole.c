@@ -1,0 +1,127 @@
+#include "devconsole.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "display.h"
+#include "esp_console.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lvgl.h"
+#include "mbedtls/base64.h"
+#include "orientation.h"
+
+static const char *TAG = "console";
+
+/* 57 bytes become one 76-character line of base64. */
+#define B64_IN 57
+
+static int cmd_screenshot(int argc, char **argv)
+{
+    lv_lock();
+    lv_draw_buf_t *snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    lv_unlock();
+    if (!snap) {
+        printf("screenshot: out of memory\n");
+        return 1;
+    }
+    const uint32_t w = snap->header.w, h = snap->header.h, stride = snap->header.stride;
+    printf("-----BEGIN SCREENSHOT %" PRIu32 "x%" PRIu32 " RGB565LE-----\n", w, h);
+    /* Row by row, so stride padding is never sent. */
+    uint8_t chunk[B64_IN];
+    size_t held = 0;
+    unsigned char line[80];
+    unsigned lines = 0;
+    for (uint32_t y = 0; y < h; y++) {
+        const uint8_t *row = snap->data + y * stride;
+        for (uint32_t i = 0; i < w * 2; i++) {
+            chunk[held++] = row[i];
+            if (held == B64_IN || (y == h - 1 && i == w * 2 - 1)) {
+                size_t out = 0;
+                mbedtls_base64_encode(line, sizeof(line), &out, chunk, held);
+                line[out] = 0;
+                printf("%s\n", line);
+                held = 0;
+                if (++lines % 32 == 0) {
+                    vTaskDelay(1); /* let the idle task run, or the watchdog fires mid-transfer */
+                }
+            }
+        }
+    }
+    printf("-----END SCREENSHOT-----\n");
+    lv_draw_buf_destroy(snap);
+    return 0;
+}
+
+static int cmd_rotate(int argc, char **argv)
+{
+    if (argc != 2) {
+        printf("usage: rotate 0|90|180|270|auto\n");
+        return 1;
+    }
+    if (strcmp(argv[1], "auto") == 0) {
+        orientation_follow();
+        printf("rotation follows the IMU\n");
+        return 0;
+    }
+    int degrees = atoi(argv[1]);
+    if (degrees % 90 != 0 || degrees < 0 || degrees > 270) {
+        printf("rotate: 0, 90, 180, 270 or auto\n");
+        return 1;
+    }
+    orientation_lock((lv_display_rotation_t)(degrees / 90));
+    printf("rotation locked at %d\n", degrees);
+    return 0;
+}
+
+static int cmd_brightness(int argc, char **argv)
+{
+    if (argc != 2) {
+        printf("usage: brightness 0-100\n");
+        return 1;
+    }
+    display_set_brightness(atoi(argv[1]));
+    return 0;
+}
+
+static int cmd_accel(int argc, char **argv)
+{
+    float x, y, z;
+    if (!orientation_read_accel(&x, &y, &z)) {
+        printf("accel: no IMU\n");
+        return 1;
+    }
+    int rotation = orientation_rotation_for(x, y, z);
+    printf("accel x=%+.2f y=%+.2f z=%+.2f g, asks for rotation %s%d, showing %d\n", x, y, z,
+           rotation < 0 ? "none (flat) " : "", rotation < 0 ? 0 : rotation * 90,
+           (int)display_get_rotation() * 90);
+    return 0;
+}
+
+void devconsole_start(void)
+{
+    esp_console_repl_t *repl = NULL;
+    esp_console_repl_config_t repl_cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    repl_cfg.prompt = "birdy>";
+    repl_cfg.task_stack_size = 6144;
+    esp_console_dev_usb_serial_jtag_config_t dev_cfg = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
+    if (esp_console_new_repl_usb_serial_jtag(&dev_cfg, &repl_cfg, &repl) != ESP_OK) {
+        ESP_LOGW(TAG, "No console");
+        return;
+    }
+
+    const esp_console_cmd_t cmds[] = {
+        {.command = "screenshot", .help = "The screen as base64 RGB565", .func = cmd_screenshot},
+        {.command = "rotate", .help = "rotate 0|90|180|270|auto", .func = cmd_rotate},
+        {.command = "brightness", .help = "brightness 0-100", .func = cmd_brightness},
+        {.command = "accel", .help = "The accelerometer and the rotation it asks for", .func = cmd_accel},
+    };
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        esp_console_cmd_register(&cmds[i]);
+    }
+    esp_console_register_help_command();
+    esp_console_start_repl(repl);
+}

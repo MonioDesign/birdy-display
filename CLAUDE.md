@@ -1,0 +1,178 @@
+# Birdy Display
+
+Firmware for a small desk screen that shows what [Birdy](https://github.com/ideabake/birdy-pi) has
+heard: the bird just heard, today against a usual day, and a fact about the garden. It runs on a
+Waveshare ESP32-S3-Touch-AMOLED-2.16 and reads Birdy's API over the home Wi-Fi.
+
+**Where it is:** the firmware builds and shows a first screen in Birdy's look (sample data, not yet
+from Birdy), turned by the IMU. No Wi-Fi, setup or real screens yet. Keep this file describing how
+things are: replace a section when what it says changes.
+
+## Repository
+| Path | What |
+|---|---|
+| `firmware/` | The ESP-IDF project. `main/main.c` starts everything |
+| `firmware/main/display.c` | Panel, touch and LVGL, with rotation done in software (see Display) |
+| `firmware/main/orientation.c` | QMI8658 accelerometer: which way up the device is |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `rotate`, `brightness`, `accel` |
+| `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, status chip and `seq` steps, on top of the generated tokens and fonts |
+| `firmware/main/ui/screen_*.c` | Screens. `screen_specimen.c` is the first one, from made-up data |
+| `firmware/main/ui/generated/` | Made by the scripts in `tools/`; never edit by hand |
+| `firmware/dependencies.lock` | Pins the component versions (committed) |
+| `firmware/partitions.csv` | 16 MB: two 4 MB app slots for updates over Wi-Fi, a 64 KB core dump, 7.8 MB `storage` |
+| `tools/gen_tokens.py` | Birdy's `tokens.css` → `birdy_tokens.[ch]` (both themes, radii, motion) |
+| `tools/gen_fonts.py` | `assets/fonts` → LVGL fonts for each type role |
+| `tools/device.py` | Log, screenshot and console commands over USB, from the Mac |
+| `assets/fonts/` | Birdy's Figtree and Source Serif 4 (variable woff2, OFL) |
+
+## Ground rules
+- **Birdy is read-only from here.** GET requests only, and gently: `/api/today` no more than every
+  30 s. Never call anything that writes (`/api/settings`, `/api/updates/*`, `/api/likelihood/override`,
+  `/api/sightings` POST) unless a feature is added on purpose for it.
+- **No household details in the repo**: no Wi-Fi names or passwords, addresses, hostnames, people's
+  names or coordinates. Everything site-specific is entered on the device at setup and kept in NVS.
+- **Birdy's look, not a new one.** Colours are generated from Birdy's
+  `frontend/src/styles/tokens.css` (never a hex written by hand); type is Figtree and Source Serif 4
+  at the roles in Birdy's `docs/DESIGN_SYSTEM.md`. Its rules apply here too: the finding first, every
+  number with a baseline, colour only for data, 24-hour times (`06:26`), dates as `4 May`, no
+  count-ups, motion is opacity and transform only.
+- **Look after the AMOLED.** Nothing static for hours: dim or sleep at night, shift the layout a few
+  pixels now and then, prefer the dark tokens.
+- **Tolerant of Birdy's version.** Birdy may be the public release on a Pi
+  (`http://birdnetpi.local:3001` by default) or an older copy on another machine. A missing endpoint
+  or field means "don't show that", never a crash or a blank screen. Keep the last good data when
+  Birdy can't be reached, and say when it was last reached.
+
+## Hardware
+
+Waveshare ESP32-S3-Touch-AMOLED-2.16, in Waveshare's white case. Identified from the factory
+firmware's boot log and `esptool flash_id`; pins from the
+[Waveshare wiki](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16) and
+[schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-2.16/ESP32-S3-Touch-AMOLED-2.16-Schematic.pdf).
+
+| Part | Detail |
+|---|---|
+| SoC | ESP32-S3R8 (QFN56, rev v0.2), 2 × 240 MHz, 8 MB octal PSRAM in package, 16 MB QIO flash |
+| USB | Native USB-Serial/JTAG on the USB-C port (VID 0x303A, PID 0x1001); shows as `/dev/cu.usbmodem*` |
+| Display | 2.16" AMOLED, 480 × 480, CO5300 over QSPI, big-endian RGB565. The `esp_lcd_co5300` driver can't swap X and Y, so rotation is done in software. Brightness is a panel command (0x51), there is no backlight. No TE pin is wired |
+| Display pins | CS 12, SIO0–3 4/5/6/7, SCL 38, RESET 39 |
+| Touch | CST9217 driver, I2C 0x5A, INT 11, RESET 40. The chip reports type 0x9220 (the wiki says CST9220) |
+| I2C bus | SCL 14, SDA 15, shared by touch, AXP2101 (0x34), QMI8658, PCF85063, ES8311, ES7210 |
+| Power | AXP2101 PMU; MX1.25 battery connector (3.7 V Li-ion), charges from USB; PWR button on the PMU |
+| IMU | QMI8658 accelerometer and gyro at I2C 0x6B (INT1 17, INT2 21) |
+| RTC | PCF85063A (INT 13) |
+| Audio out | ES8311 codec, speaker amp enable on GPIO 46, speaker behind the grille on the right side |
+| Audio in | ES7210 ADC, two microphones (echo cancellation) |
+| I2S | MCLK 42, SCLK 9, LRCK 45, DSDIN 8, ASDOUT 10 |
+| microSD | CMD 1, CLK 2, D0 3, CS 41 |
+| Buttons | BOOT on GPIO 0, KEY on GPIO 18 (pulled up, low when pressed), PWR on the AXP2101 |
+| Radio | 2.4 GHz Wi-Fi b/g/n only (no 5 GHz), Bluetooth 5 LE |
+
+**Case** (Waveshare's outline drawing, in mm): 46.0 × 46.0 × 22.5 deep; glass 43.3 square; active
+area 38.99 square; back corners R5.8; four back screws 37.0 × 34.0 apart. Looking at the screen:
+three buttons on top (KEY, PWR, BOOT, Φ5.3 at 10 mm pitch), USB-C on the bottom, microSD slot on the
+left, speaker grille on the right.
+
+**Orientation.** With the USB-C at the bottom the case can't stand on a desk without a stand.
+Turned 90° anticlockwise it stands on the microSD side, with the USB-C on the right and the speaker
+grille facing up; turned clockwise it would stand on (and muffle) the speaker. The screen is square,
+so every orientation gets the same layout: the IMU turns it to match (`orientation.c`, after a second
+steady; lying flat keeps the last rotation), and the console's `rotate` locks it. In LVGL's terms,
+rotation 0 is USB-C at the bottom and the stand-on-the-microSD-side position is 270.
+**To check on the glass:** that rotation 270 is upright when standing on the microSD side, and the
+IMU's axis mapping (`PANEL_X_AXIS` and friends in `orientation.c`, a guess so far).
+
+## Decisions so far
+- **Toolchain:** ESP-IDF v5.5.7 (the board package needs 5.5.5 or later; the factory firmware was
+  built with 6.1), LVGL 9.6, and the board support package `waveshare/esp32_s3_touch_amoled_2_16`
+  2.0.2 from the component registry. Not Arduino: Waveshare's Arduino examples are pinned to LVGL 8.4.
+- **Display:** the board package's `bsp_display_start()` goes through `esp_lvgl_adapter`, which
+  won't rotate a QSPI panel without a TE pin. So `display.c` uses only `bsp_display_new()` and
+  `bsp_touch_new()` and drives LVGL itself: two 40-line draw buffers in internal DMA RAM,
+  `RGB565_SWAPPED`, and a flush that turns each strip with `lv_draw_rotate()`. LVGL turns touch
+  points to match. Areas are rounded to even pixels, as the CO5300 needs. `lv_lock()` guards LVGL.
+- **Scale:** 2 device pixels per Birdy CSS pixel (`BIRDY_SCALE`, and `SCALE` in `gen_fonts.py`):
+  480 px is 39 mm, about 313 ppi, so this makes a CSS pixel about the size it is on a phone. The
+  fonts are generated for each role at that size (Display 60, Body 30, Eyebrow 22 and so on).
+- **Colours and fonts are generated and committed,** so building needs neither Python nor Node.
+  Rerun the scripts when Birdy's tokens or the roles change.
+- **The device draws its own screens** from Birdy's JSON, so it works with any Birdy and needs no
+  change on the server. A later option: Birdy renders 480 × 480 frames with its share-card renderer
+  (satori and resvg) and the device only shows them, so screens can be redesigned in JSX without
+  reflashing.
+- **Setup on the device, for someone who has never seen it:**
+  1. First boot shows a QR code to join a "Birdy Display" setup network from a phone.
+  2. A captive page, in Birdy's look, picks the home Wi-Fi.
+  3. The device looks for Birdy on the network (common names, then the local subnet on likely ports,
+     checking for Birdy's API), or takes an address typed in.
+  4. Afterwards a settings page at `http://birdy-display.local` changes the address, brightness,
+     night hours and rotation.
+  5. Holding KEY at power-on forgets the Wi-Fi.
+- **Screens for the first version:**
+  - **Just heard:** photo, name, time and minutes ago, status chip, "First this week". A tap plays
+    that recording through the speaker.
+  - **Today:** detections and species so far against a usual day, the hour-by-hour strip on the
+    `seq` ramp, and the top five birds.
+  - **A garden fact.**
+  - **Night:** the screen sleeps after dusk and wakes for the dawn chorus, or when touched or picked up.
+- **Releases** (later): GitHub Actions builds the firmware; an install page with ESP Web Tools flashes
+  it from a browser; the device can update itself from the latest release over Wi-Fi.
+
+## Later ideas (not for the first version)
+- **Watchlist alerts:** a soft chime and the bird on screen for a new, unusual or returning bird
+  (`/api/notifications/unread`). Quiet at night.
+- **Listen live:** play the garden microphone through the speaker (`/api/audio/live`).
+- **"Who's singing?"**, a quiz by ear on the device using Birdy's Learn clips (`/api/learning/*`),
+  with picture-only rounds for children.
+- **A "Spotted" button** for the household league. It POSTs to `/api/sightings`, so it would be a
+  deliberate exception to the read-only rule.
+- **Weather and a clock face** for the night or idle screen.
+- **The battery:** pick it up and take it to the window, with the IMU waking it.
+- **The microphones as another listening station**, streaming to BirdNET (it accepts RTSP inputs).
+  Indoors this hears little, so only by an open window. Speculative.
+- **Screens drawn by Birdy:** a display endpoint renders 480 × 480 frames with the share-card
+  renderer, and the device shows them (see Decisions).
+
+## Birdy API (from the public repo; check against the real one)
+- `GET /api/today`, built by `backend/services/today.js`, returns:
+  - `latest` {`commonName`, `scientificName`, `time`, `minutesAgo`, `confidence`, `notable`,
+    `status`, `fileName`}
+  - `soFar` {`detections`, `usualDetections`, `species`, `usualSpecies`}
+  - `top[]` {`commonName`, `today`, `usualByNow`, `hours[]`}
+  - `hours[]` {`hour`, `today`, `median`, `q1`, `q3`}
+  - `chorus`
+- `GET /api/insights` returns `facts` (ready-made sentences).
+- `GET /api/images/:scientificName` returns {`imageUrl`}, a Wikipedia thumbnail (HTTPS, outside the
+  home network).
+- `GET /api/notifications/unread` covers watchlist alerts. `GET /api/weather/current`.
+  `GET /api/health`.
+- `GET /api/audio/...` serves recordings and `GET /api/audio/live` the live stream.
+- `GET /api/config` gives the site name and features (public version only).
+
+## Commands
+ESP-IDF lives in `~/esp/esp-idf` (tools in `~/.espressif`). On macOS it was installed with
+Homebrew's Python 3.12, which must come first on the PATH when loading it:
+```bash
+export PATH="/opt/homebrew/opt/python@3.12/libexec/bin:$PATH" && . ~/esp/esp-idf/export.sh
+cd firmware
+idf.py build
+idf.py -p /dev/cu.usbmodem101 flash          # then: idf.py -p /dev/cu.usbmodem101 monitor (Ctrl-] quits)
+```
+From the repo root, with the tools' Python (`python3 -m venv tools/.venv && tools/.venv/bin/pip
+install -r tools/requirements.txt`):
+```bash
+tools/.venv/bin/python tools/device.py screenshot shot.png   # what LVGL draws, before rotation
+tools/.venv/bin/python tools/device.py run "rotate 270"      # or 0, 90, 180, auto; also "brightness 40"
+tools/.venv/bin/python tools/device.py accel                 # the IMU and the rotation it asks for
+tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log
+python3 tools/gen_tokens.py [path/to/birdy/frontend/src/styles/tokens.css]   # default: public repo
+tools/.venv/bin/python tools/gen_fonts.py                    # needs Node for npx lv_font_conv
+```
+Opening the port doesn't restart the device (`device.py` lowers RTS before DTR); `idf.py monitor`
+does. Only one program can hold the port.
+
+Restore Waveshare's factory firmware (the backup is not in the repo):
+```bash
+esptool.py --chip esp32s3 --port /dev/cu.usbmodem101 write_flash 0 factory-backup/waveshare-factory-16MB.bin
+```
+If the port doesn't appear, hold BOOT while plugging in the USB-C to enter download mode.
