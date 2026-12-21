@@ -21,7 +21,7 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/main/net.c` | Joins the home Wi-Fi and keeps trying; tells "not found" from "refused" |
 | `firmware/main/birdy.c` | Reads Birdy (`/api/today`, `/api/insights`, `/api/series/days`, `/api/images`), fetches the photos, hands it all to the screens |
 | `firmware/main/night.c` | The clock (Birdy's) and the night: dimmer from dusk, dark from bedtime to the dawn chorus |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night` |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message` |
 | `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
 | `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
 | `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
@@ -120,9 +120,11 @@ behind that are in `orientation.c`.
   JSON so that where a value starts and ends is exact. The card is read as it is: blank is blank
   (a rehearsal showed "blank keeps the last value" confuses). Without a card the display keeps what
   it last read, so taking the card out keeps the password off it. `bedtime` is optional (22:30
-  without it), `message` is kept but not shown yet. A card without the file gets a template; a
+  without it). `message` (up to 399 bytes) is from whoever gave the display: see Screens. A card
+  without the file gets a template; a
   file that isn't right (curly quotes from TextEdit, a missing comma, an unquoted number, rich
-  text) is explained on screen and the display doesn't join. Until Birdy's data arrives a status
+  text) is explained on screen (curly quotes only when the file doesn't read: inside a value,
+  as in a message, they're fine) and the display doesn't join. Until Birdy's data arrives a status
   screen says how far it has got (no card, the file to fill in or fix, joining, the Wi-Fi not
   found or refusing the password, Birdy's name not found, Birdy not answering), and the display
   checks the card every 3 s: put back changed, it restarts itself with it, so nobody needs to know
@@ -175,6 +177,12 @@ behind that are in `orientation.c`.
   - **Setup:** a QR code that joins the display's own "Birdy Display" Wi-Fi.
   - **Night:** the screen sleeps from bedtime and wakes for the dawn chorus (see "The night").
     Touched, it shows a dim clock, the day's totals against usual and when it wakes.
+  - **A message** (the card's `message`): the first time the birds appear, before Just heard, in
+    Birdy's serif when it's short (Section, then Takeaway) and its body text when it's long, with
+    "Tap to see what Birdy has heard". Any touch moves on, and it isn't shown again: NVS
+    `msg_seen` keeps a hash of the message tapped, so a different message shows once more. It's
+    personal, so it lives on the card and in NVS, never in the repo. `message "Words"` in the
+    console tries a wording without keeping it.
   - Swipe left and right through the day screens: Just heard, Today, Top five and a fact. On the
     fact, a tap or a swipe up shows the next fact, a swipe down the one before.
   - Left alone for a minute, it moves on every 30 s by itself (a new fact each time round), and
@@ -245,6 +253,7 @@ tools/.venv/bin/python tools/device.py run "rotate 270"      # or 0, 90, 180, au
 tools/.venv/bin/python tools/device.py accel                 # the IMU and the rotation it asks for
 tools/.venv/bin/python tools/device.py run "birdy"           # uptime, last restart, Wi-Fi, Birdy, memory, night
 tools/.venv/bin/python tools/device.py run "night 23:10"     # pretend it's 23:10; "night off" for the real time
+tools/.venv/bin/python tools/device.py run 'message "Hello"' # try a message's wording (not kept)
 tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log
 python3 tools/gen_tokens.py [path/to/birdy/frontend/src/styles/tokens.css]   # default: public repo
 tools/.venv/bin/python tools/gen_fonts.py                    # needs Node for npx lv_font_conv

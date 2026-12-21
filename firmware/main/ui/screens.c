@@ -48,6 +48,7 @@ static const char *NAMES[SCREEN_COUNT] = {
     [SCREEN_SETUP] = "setup",
     [SCREEN_NIGHT] = "night",
     [SCREEN_DARK] = "dark",
+    [SCREEN_MESSAGE] = "message",
     [SCREEN_STATUS] = "status",
 };
 
@@ -69,6 +70,9 @@ static char s_status[3][192];      /* the status screen's eyebrow, title and det
 static bool s_asleep;              /* night: dark or the night screen, and nothing moves it on */
 static char s_night_now[6];        /* the night screen's time and when it wakes, from night.c */
 static char s_night_wake[6];
+static char s_message[400];        /* the card's message, until it's tapped; "" once it has been */
+static void (*s_message_seen)(void);
+static char s_preview[400];        /* the console's message to try: shown, never kept */
 
 /* Burn-in: the layout moves round these offsets, a step every few minutes. 4 px is a third of a
  * millimetre, too little to see, and spreads every edge over nine places. */
@@ -156,6 +160,11 @@ static lv_obj_t *build(screen_id_t id)
             return screen_night_create(&night);
         }
         return screen_night_create(sample_night());
+    case SCREEN_MESSAGE:
+        return screen_message_create(s_preview[0] ? s_preview
+                                     : s_message[0] ? s_message
+                                                  : "A message from whoever gave you this display goes here, "
+                                                    "written on its settings card. It shows once, until it's tapped.");
     case SCREEN_DARK: {
         /* Black, not the page colour: an AMOLED's black pixels are off */
         lv_obj_t *dark = birdy_screen_create();
@@ -178,6 +187,19 @@ static void go(void *what)
 {
     if (s_asleep) {
         return; /* the night screen stays until night.c lets it go dark */
+    }
+    if (s_current == SCREEN_MESSAGE) { /* any touch: read, and on to the birds */
+        if (s_preview[0]) {
+            s_preview[0] = '\0'; /* only tried: the card's message, if any, is still to come */
+        } else if (s_message[0]) {
+            ESP_LOGI(TAG, "The message has been seen");
+            s_message[0] = '\0';
+            if (s_message_seen) {
+                s_message_seen();
+            }
+        }
+        screens_show(s_live ? SCREEN_JUST_HEARD : SCREEN_STATUS);
+        return;
     }
     switch ((go_t)(intptr_t)what) {
     case GO_NEXT:
@@ -318,6 +340,9 @@ void screens_show(screen_id_t id)
     }
     s_current = id;
     s_shown_at = lv_tick_get();
+    if (id != SCREEN_MESSAGE) {
+        s_preview[0] = '\0'; /* tried and gone */
+    }
     lv_obj_t *active = lv_screen_active();
     if (!s_dip || !active || lv_obj_get_child_count(active) == 0) {
         load(id); /* a cut, or the first screen, while the panel is still dark */
@@ -355,10 +380,28 @@ void screens_show_night(const char *now, const char *wake)
     screens_show(SCREEN_NIGHT);
 }
 
+/* Where the day starts: the message, until it's been seen, then Just heard. */
+static screen_id_t first_screen(void)
+{
+    return !s_live ? SCREEN_STATUS : s_message[0] ? SCREEN_MESSAGE : SCREEN_JUST_HEARD;
+}
+
 void screens_wake(void)
 {
     s_asleep = false;
-    screens_show(s_live ? SCREEN_JUST_HEARD : SCREEN_STATUS);
+    screens_show(first_screen());
+}
+
+void screens_preview_message(const char *message)
+{
+    snprintf(s_preview, sizeof(s_preview), "%s", message ? message : "");
+    screens_show(SCREEN_MESSAGE);
+}
+
+void screens_set_message(const char *message, void (*seen)(void))
+{
+    snprintf(s_message, sizeof(s_message), "%s", message ? message : "");
+    s_message_seen = seen;
 }
 
 bool screens_asleep(void)
@@ -450,7 +493,7 @@ void screens_set_live(const birdy_live_t *live)
     if (first) {
         ESP_LOGI(TAG, "Birdy's data has arrived");
         lv_timer_create(idle_tick, 1000, NULL);
-        screens_show(SCREEN_JUST_HEARD);
+        screens_show(first_screen());
     } else if (news && s_current != SCREEN_JUST_HEARD) {
         ESP_LOGI(TAG, "A notable bird: %s", s_notable);
         screens_show(SCREEN_JUST_HEARD);

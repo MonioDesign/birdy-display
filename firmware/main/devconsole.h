@@ -6,6 +6,7 @@
  *   screen [name|next|prev]         show a screen, or list them
  *   transition cut|dip              how screens change
  *   birdy                           uptime, why it last restarted, the Wi-Fi, Birdy, memory, the night
+ *   message "Words"                 try a message on the message screen (not saved)
  *   night [HH:MM|off]               the clock and when it dims, sleeps and wakes; or pretend it's HH:MM */
 #pragma once
 

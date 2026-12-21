@@ -57,6 +57,24 @@ static int cmd_birdy(int argc, char **argv)
     return 0;
 }
 
+/* Try a message's wording on the message screen. Not saved: a tap or a restart forgets it. */
+static int cmd_message(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("usage: message \"Words to try\"\n");
+        return 1;
+    }
+    char text[400] = "";
+    for (int i = 1; i < argc; i++) {
+        snprintf(text + strlen(text), sizeof(text) - strlen(text), "%s%s", i > 1 ? " " : "", argv[i]);
+    }
+    lv_lock();
+    screens_preview_message(text);
+    lv_unlock();
+    printf("Showing %u characters\n", (unsigned)strlen(text));
+    return 0;
+}
+
 static int cmd_night(int argc, char **argv)
 {
     if (argc >= 2) {
@@ -197,6 +215,7 @@ void devconsole_start(void)
     esp_console_repl_config_t repl_cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     repl_cfg.prompt = "birdy>";
     repl_cfg.task_stack_size = 6144;
+    repl_cfg.max_cmdline_length = 512; /* room for a whole message to try */
     esp_console_dev_usb_serial_jtag_config_t dev_cfg = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
     if (esp_console_new_repl_usb_serial_jtag(&dev_cfg, &repl_cfg, &repl) != ESP_OK) {
         ESP_LOGW(TAG, "No console");
@@ -211,6 +230,8 @@ void devconsole_start(void)
         {.command = "brightness", .help = "brightness 0-100", .func = cmd_brightness},
         {.command = "accel", .help = "The accelerometer and the rotation it asks for", .func = cmd_accel},
         {.command = "birdy", .help = "The Wi-Fi, Birdy's address and what it last said", .func = cmd_birdy},
+        {.command = "message", .help = "message \"Words\": try a message on the message screen (not saved)",
+         .func = cmd_message},
         {.command = "night", .help = "night [HH:MM|off]: the clock and the night, or pretend it's HH:MM",
          .func = cmd_night},
     };

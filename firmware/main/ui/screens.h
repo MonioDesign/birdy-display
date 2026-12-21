@@ -15,6 +15,8 @@ lv_obj_t *screen_fact_create(const birdy_fact_t *fact);
 /* Setup: the QR code joins `network`, the display's own Wi-Fi. */
 lv_obj_t *screen_setup_create(const char *network);
 lv_obj_t *screen_night_create(const birdy_night_t *night);
+/* A message from whoever gave the display (the card's "message"), until it's tapped. */
+lv_obj_t *screen_message_create(const char *message);
 /* A heading with a line or two under it: joining the Wi-Fi, looking for Birdy. Any part may be NULL. */
 lv_obj_t *screen_status_create(const char *eyebrow, const char *title, const char *detail);
 
@@ -30,6 +32,7 @@ typedef enum {
     SCREEN_SETUP,
     SCREEN_NIGHT,
     SCREEN_DARK,   /* asleep: nothing lit (screens_sleep) */
+    SCREEN_MESSAGE, /* the card's message, the first time the birds appear (screens_set_message) */
     SCREEN_STATUS, /* what the display is doing, before Birdy's data (screens_set_status) */
     SCREEN_COUNT,
 } screen_id_t;
@@ -38,7 +41,7 @@ typedef enum {
  * Built from Birdy's data once there is some, from the sample data until then. */
 void screens_show(screen_id_t id);
 /* By name, as `screen <name>` in the console: just-heard, today, top-five, fact, fact-bird,
- * out-of-reach, setup, night, dark, status. False if there is no such screen. */
+ * out-of-reach, setup, night, dark, message, status. False if there is no such screen. */
 bool screens_show_named(const char *name);
 const char *screens_name(screen_id_t id);
 screen_id_t screens_current(void);
@@ -48,6 +51,11 @@ void screens_step(int step);
 /* Birdy's data, to show from now on; the screen showing is rebuilt with it. `live` stays the
  * caller's, unchanged, until the next call. The first call leaves the status screen for Just heard. */
 void screens_set_live(const birdy_live_t *live);
+/* A message to show first when Birdy's data arrives (and when the screen wakes, until then), until
+ * it's tapped; then `seen` is called and it's gone. NULL or "" for none. Call before the data. */
+void screens_set_message(const char *message, void (*seen)(void));
+/* For the console: show `message` on the message screen to try its wording; never kept. */
+void screens_preview_message(const char *message);
 /* Before Birdy's data: show the status screen, saying this. Does nothing once there is data. */
 void screens_set_status(const char *eyebrow, const char *title, const char *detail);
 

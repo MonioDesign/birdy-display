@@ -23,7 +23,7 @@ typedef struct {
     char wifi_name[33];      /* the SSID: up to 32 bytes */
     char wifi_password[65];
     char birdy[128];         /* "http://birdnetpi.local:3001", no trailing slash */
-    char message[200];       /* a note for the first screen, or empty */
+    char message[400];       /* from whoever gave the display, shown once until tapped, or empty */
     char bedtime[6];         /* when the screen goes dark, "22:30"; empty for the default */
 } settings_t;
 
@@ -42,5 +42,9 @@ bool settings_have_wifi(void);
  * as when it comes back with the file filled in, or goes in for the first time. A card taken out
  * isn't a change: it's on its way to a computer. Mounts the card for a moment each time. */
 bool settings_card_changed(void);
+/* Whether the card's message is still to be seen: there is one, and it isn't the one last tapped. */
+bool settings_message_pending(void);
+/* The message has been tapped: don't show it again (unless the card's message changes). */
+void settings_message_seen(void);
 /* What's wrong with the file on the card, as a sentence for the screen, or NULL. */
 const char *settings_mistake(void);

@@ -141,20 +141,23 @@ static bool parse(char *text)
     if (!strncmp(text, "\xEF\xBB\xBF", 3)) {
         memmove(text, text + 3, strlen(text + 3) + 1); /* a byte order mark, as some editors write */
     }
-    /* TextEdit turns " into “ and ” as you type. JSON needs the plain ones. */
-    if (strstr(text, "\xE2\x80\x9C") || strstr(text, "\xE2\x80\x9D")) {
+    const char *end = NULL;
+    cJSON *root = cJSON_ParseWithOpts(text, &end, false);
+    /* When it doesn't read, say why if it's one of TextEdit's: curly quotes typed for " (inside a
+     * value, as in the message, they're fine), or rich text */
+    if (!cJSON_IsObject(root) && (strstr(text, "\xE2\x80\x9C") || strstr(text, "\xE2\x80\x9D"))) {
         mistake("%s has curly quotes (\xE2\x80\x9C \xE2\x80\x9D). Retype them as straight ones (\"), with "
                 "TextEdit's Edit > Substitutions > Smart Quotes off.",
                 SETTINGS_FILE);
+        cJSON_Delete(root);
         return false;
     }
-    if (strstr(text, "{\\rtf")) {
+    if (!cJSON_IsObject(root) && strstr(text, "{\\rtf")) {
         mistake("%s was saved as rich text. In TextEdit, choose Format > Make Plain Text and save it again.",
                 SETTINGS_FILE);
+        cJSON_Delete(root);
         return false;
     }
-    const char *end = NULL;
-    cJSON *root = cJSON_ParseWithOpts(text, &end, false);
     if (!cJSON_IsObject(root)) {
         char where[80];
         snprintf(where, sizeof(where), "%s has a mistake near line %d", SETTINGS_FILE,
@@ -269,6 +272,36 @@ settings_card_t settings_init(void)
              s.wifi_password[0] ? "with a password" : "open", s.birdy[0] ? s.birdy : "(not set)",
              s.bedtime[0] ? s.bedtime : "(the default)");
     return card;
+}
+
+/* The message last tapped, as fingerprint() of its text, in NVS. */
+static uint32_t message_print(void)
+{
+    return fingerprint(s.message, strlen(s.message));
+}
+
+bool settings_message_pending(void)
+{
+    if (!s.message[0]) {
+        return false;
+    }
+    uint32_t seen = 0;
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u32(h, "msg_seen", &seen);
+        nvs_close(h);
+    }
+    return seen != message_print();
+}
+
+void settings_message_seen(void)
+{
+    nvs_handle_t h; /* from LVGL's task: its stack is internal RAM, so it may write to flash */
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u32(h, "msg_seen", message_print());
+        nvs_commit(h);
+        nvs_close(h);
+    }
 }
 
 bool settings_card_changed(void)

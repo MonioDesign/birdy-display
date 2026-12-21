@@ -65,6 +65,9 @@ void app_main(void)
     const settings_card_t card = settings_init();
 
     lv_lock();
+    if (settings_message_pending()) {
+        screens_set_message(settings_get()->message, settings_message_seen);
+    }
     show_start(card);
     lv_unlock();
 
