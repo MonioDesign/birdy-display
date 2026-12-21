@@ -24,13 +24,16 @@ static const char *TAG = "orientation";
 #define LSB_PER_G 16384.0f
 
 /* How the accelerometer sits relative to the panel: which of its axes runs along the panel's x
- * (left to right, USB-C at the bottom) and y (top to bottom), and with which sign. Check with the
- * console's `accel` command (tools/device.py accel): standing on the USB-C edge it must say
- * rotation 0, and standing on the microSD edge rotation 270. */
+ * (left to right, USB-C at the bottom) and y (top to bottom), and with which sign. Measured on the
+ * device with the console's `accel` command (tools/device.py accel):
+ *   standing on the microSD edge: x +0.95, y -0.01, z +0.02 g -> rotation 270
+ *   standing on the USB-C edge:   x -0.05, y +0.99, z -0.07 g -> rotation 0
+ *   lying face up:                x -0.05, y -0.01, z +0.96 g -> flat
+ * The IMU's z points out of the screen, so its y points up the screen: the opposite of panel y. */
 #define PANEL_X_AXIS 0 /* 0: the IMU's x, 1: its y */
 #define PANEL_X_SIGN 1
 #define PANEL_Y_AXIS 1
-#define PANEL_Y_SIGN 1
+#define PANEL_Y_SIGN (-1)
 
 #define POLL_MS 250
 #define STEADY_READS 4    /* a new way up must hold for this many reads (1 s) */

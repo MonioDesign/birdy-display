@@ -78,9 +78,9 @@ Turned 90° anticlockwise it stands on the microSD side, with the USB-C on the r
 grille facing up; turned clockwise it would stand on (and muffle) the speaker. The screen is square,
 so every orientation gets the same layout: the IMU turns it to match (`orientation.c`, after a second
 steady; lying flat keeps the last rotation), and the console's `rotate` locks it. In LVGL's terms,
-rotation 0 is USB-C at the bottom and the stand-on-the-microSD-side position is 270.
-**To check on the glass:** that rotation 270 is upright when standing on the microSD side, and the
-IMU's axis mapping (`PANEL_X_AXIS` and friends in `orientation.c`, a guess so far).
+rotation 0 is USB-C at the bottom and the stand-on-the-microSD-side position is 270 (both checked
+on the glass). The IMU's x runs along the panel's x and its y points up the screen; the readings
+behind that are in `orientation.c`.
 
 ## Decisions so far
 - **Toolchain:** ESP-IDF v5.5.7 (the board package needs 5.5.5 or later; the factory firmware was
