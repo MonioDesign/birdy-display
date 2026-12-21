@@ -117,15 +117,26 @@ behind that are in `orientation.c`.
   ```json
   { "wifi": { "name": "…", "password": "…" }, "birdy": "http://birdnetpi.local:3001", "bedtime": "22:30" }
   ```
-  JSON so that where a value starts and ends is exact; `""` keeps the saved value, `bedtime` is
-  optional (22:30 without it), `message` is kept but not shown yet. A card without the file gets a template; a file that isn't right (curly
-  quotes from TextEdit, a missing comma, an unquoted number, rich text) is explained on screen and
-  the display doesn't join. Until Birdy's data arrives a status screen says how far it has got
-  (no card, joining, the Wi-Fi not found or refusing the password, Birdy not answering). The
-  password is never logged.
+  JSON so that where a value starts and ends is exact. The card is read as it is: blank is blank
+  (a rehearsal showed "blank keeps the last value" confuses). Without a card the display keeps what
+  it last read, so taking the card out keeps the password off it. `bedtime` is optional (22:30
+  without it), `message` is kept but not shown yet. A card without the file gets a template; a
+  file that isn't right (curly quotes from TextEdit, a missing comma, an unquoted number, rich
+  text) is explained on screen and the display doesn't join. Until Birdy's data arrives a status
+  screen says how far it has got (no card, the file to fill in or fix, joining, the Wi-Fi not
+  found or refusing the password, Birdy's name not found, Birdy not answering), and the display
+  checks the card every 3 s: put back changed, it restarts itself with it, so nobody needs to know
+  to unplug it. A card taken out isn't a change. Once Birdy's data is showing, a changed card waits
+  for the next power-on. The password is never logged.
 - **Phone setup, later and optional:** a QR code joins a "Birdy Display" network, a captive page in
   Birdy's look picks the Wi-Fi, the device looks for Birdy on the network, and a settings page at
   `http://birdy-display.local` changes things afterwards. Holding KEY at power-on forgets the Wi-Fi.
+- **Finding Birdy by name:** the card's address may be a name (`mac-mini.local`), found by mDNS
+  (lwIP's `LWIP_DNS_SUPPORT_MDNS_QUERIES`). Over Wi-Fi the answer doesn't always come: in the
+  rehearsal a Mac went unanswered for 18 minutes, then answered every time. So the address the name
+  last had is kept (NVS namespace `birdy`, saved from main's loop because flash can't be written
+  from the Birdy task's PSRAM stack) and used when the name goes unanswered. Requests go to the
+  address; the screens show the name.
 - **Reading Birdy:** `/api/today` every 30 s, `/api/insights` every 15 minutes (`facts` is
   `{shown, more}` now; a plain list is accepted too), and each bird's photo once:
   `/api/images/:scientificName` gives a Wikipedia thumbnail, asked for at 500 px (baseline JPEGs of
@@ -252,6 +263,12 @@ python3 tools/fake_birdnet.py --db path/to/birds.db --live             # keep ad
 cd path/to/birdy-pi/backend && BIRDY_DATA_DIR=path/to/data HOST=0.0.0.0 PORT=3001 node server.js
 ```
 `HOST=0.0.0.0` lets the display reach it; the card's `birdy` is then this computer's address.
+
+Before giving a display to someone, wipe everything it has saved (the Wi-Fi password, Birdy's
+address, core dumps, which may hold RAM) and put the firmware back:
+```bash
+idf.py -p /dev/cu.usbmodem101 erase-flash flash
+```
 
 Restore Waveshare's factory firmware (the backup is not in the repo):
 ```bash

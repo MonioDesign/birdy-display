@@ -5,6 +5,7 @@
 #include "devconsole.h"
 #include "display.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "net.h"
@@ -33,24 +34,25 @@ static void nvs_start(void)
 static void show_start(settings_card_t card)
 {
     const settings_t *s = settings_get();
-    char detail[192];
+    char detail[320];
     if (card == SETTINGS_CARD_MISTAKE) {
-        screens_set_status("SET UP", "The settings card needs a fix", settings_mistake());
+        snprintf(detail, sizeof(detail), "%s Fix it on a computer and put the card back.", settings_mistake());
+        screens_set_status("SET UP", "The settings card needs a fix", detail);
     } else if (settings_have_wifi()) {
         snprintf(detail, sizeof(detail), "Connecting to \u201c%s\u201d.", s->wifi_name);
         screens_set_status("WI-FI", "Joining the Wi-Fi\u2026", detail);
     } else if (card == SETTINGS_CARD_TEMPLATE) {
         screens_set_status("SET UP", "Fill in the settings card",
-                           "The microSD card now has a file called " SETTINGS_FILE ". Fill it in on a computer, "
-                           "put the card back and restart the display.");
+                           "The microSD card now has a file called " SETTINGS_FILE ". Take the card out, fill "
+                           "the file in on a computer and put the card back.");
     } else if (card == SETTINGS_CARD_READ) {
         screens_set_status("SET UP", "No Wi-Fi on the card",
-                           "Add the Wi-Fi's name and password to " SETTINGS_FILE " on the microSD card, put it back "
-                           "and restart the display.");
+                           "Add the Wi-Fi's name and password to " SETTINGS_FILE " on the microSD card, on a "
+                           "computer, and put the card back.");
     } else {
         screens_set_status("SET UP", "Put in the settings card",
-                           "Put a microSD card in the slot on the side and restart the display. It will make a "
-                           "settings file on the card to fill in on a computer.");
+                           "Put a microSD card in the slot on the side. The display will make a settings file on "
+                           "it to fill in on a computer.");
     }
 }
 
@@ -79,5 +81,21 @@ void app_main(void)
     if (card != SETTINGS_CARD_MISTAKE && settings_have_wifi()) {
         net_start(s->wifi_name, s->wifi_password);
         birdy_start(s->birdy, s->wifi_name);
+    }
+
+    /* While a setup screen is up (no card, the file to fill in or fix, the Wi-Fi or Birdy not
+     * found), watch for the card coming back changed and start again with it, so nobody has to
+     * know to unplug the display. Once Birdy's data is showing, a changed card waits for a restart. */
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        birdy_remember(); /* Birdy's last address, saved from here: this task's stack is internal RAM */
+        lv_lock();
+        const bool setting_up = screens_current() == SCREEN_STATUS;
+        lv_unlock();
+        if (setting_up && settings_card_changed()) {
+            ESP_LOGI(TAG, "The settings card has changed: starting again with it");
+            vTaskDelay(pdMS_TO_TICKS(100)); /* let the log out */
+            esp_restart();
+        }
     }
 }

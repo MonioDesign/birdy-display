@@ -74,8 +74,8 @@ static void mistake(const char *fmt, const char *what)
     ESP_LOGW(TAG, "%s", s_mistake);
 }
 
-/* One setting: a string, into `out` if it isn't blank. False (with the mistake noted) if it's
- * there but isn't a string, or is too long. Never logs the value. */
+/* One setting: a string, into `out` (left empty if it's blank or missing). False (with the mistake
+ * noted) if it's there but isn't a string, or is too long. Never logs the value. */
 static bool take(const cJSON *parent, const char *key, const char *label, char *out, size_t len)
 {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(parent, key);
@@ -86,9 +86,6 @@ static bool take(const cJSON *parent, const char *key, const char *label, char *
         /* "password": 0123 would lose its leading zero as a number */
         mistake("%s needs quotes around it, like \"this\".", label);
         return false;
-    }
-    if (!v->valuestring[0]) {
-        return true; /* left blank: keep what was saved */
     }
     if (strlen(v->valuestring) >= len) {
         snprintf(s_mistake, sizeof(s_mistake), "%s is too long: it can be at most %u characters.", label,
@@ -167,7 +164,9 @@ static bool parse(char *text)
         return false;
     }
 
-    settings_t next = s;
+    /* The card is read as it is: blank or missing means blank, not "keep the last one". Taking the
+     * card out is how to keep the settings (and the password) off it. */
+    settings_t next = {0};
     const cJSON *wifi = cJSON_GetObjectItemCaseSensitive(root, "wifi");
     bool ok = true;
     if (wifi && !cJSON_IsObject(wifi)) {
@@ -205,6 +204,18 @@ static bool parse(char *text)
     return ok;
 }
 
+static uint32_t s_seen; /* what the card held when last read (fingerprint()); 0 before any card */
+
+/* The settings file as a number, to tell when the card has changed: a hash, never 0 or 1. */
+static uint32_t fingerprint(const char *text, size_t n)
+{
+    uint32_t h = 2166136261u; /* FNV-1a */
+    for (size_t i = 0; i < n; i++) {
+        h = (h ^ (uint8_t)text[i]) * 16777619u;
+    }
+    return h < 2 ? h + 2 : h;
+}
+
 static settings_card_t read_card(void)
 {
     if (bsp_sdcard_mount() != ESP_OK) {
@@ -217,6 +228,7 @@ static settings_card_t read_card(void)
         char *text = calloc(1, MAX_FILE + 2);
         const size_t n = text ? fread(text, 1, MAX_FILE + 1, f) : 0;
         fclose(f);
+        s_seen = fingerprint(text ? text : "", n); /* before parse(), which may change it */
         if (!text) {
             ESP_LOGE(TAG, "No memory to read the card");
         } else if (n > MAX_FILE) {
@@ -236,10 +248,12 @@ static settings_card_t read_card(void)
     } else if ((f = fopen(CARD_PATH, "w"))) {
         fputs(TEMPLATE, f);
         fclose(f);
+        s_seen = fingerprint(TEMPLATE, strlen(TEMPLATE));
         result = SETTINGS_CARD_TEMPLATE;
         ESP_LOGI(TAG, "The card had no %s: wrote one to fill in", SETTINGS_FILE);
     } else {
         ESP_LOGW(TAG, "Can't read or write %s on the card", SETTINGS_FILE);
+        s_seen = 1;
     }
     esp_vfs_fat_sdcard_unmount(BSP_SD_MOUNT_POINT, bsp_sdcard); /* the board package doesn't declare its own */
     bsp_sdcard = NULL;
@@ -255,6 +269,38 @@ settings_card_t settings_init(void)
              s.wifi_password[0] ? "with a password" : "open", s.birdy[0] ? s.birdy : "(not set)",
              s.bedtime[0] ? s.bedtime : "(the default)");
     return card;
+}
+
+bool settings_card_changed(void)
+{
+    static bool quiet;
+    if (!quiet) { /* no card is the usual answer here, not an error to log every few seconds */
+        esp_log_level_set("sdmmc_common", ESP_LOG_NONE);
+        esp_log_level_set("vfs_fat_sdmmc", ESP_LOG_NONE);
+        /* The board package's "long filenames are disabled" checks a setting that doesn't exist:
+         * CONFIG_FATFS_LFN_HEAP is on, and birdy-display.json reads fine */
+        esp_log_level_set("ESP32-S3-Touch-AMOLED-2.16", ESP_LOG_ERROR);
+        quiet = true;
+    }
+    if (bsp_sdcard_mount() != ESP_OK) {
+        return false; /* out of the slot: on its way to a computer, perhaps */
+    }
+    uint32_t now = 1; /* a card without the file */
+    bool read = true;
+    FILE *f = fopen(CARD_PATH, "r");
+    if (f) {
+        char *text = calloc(1, MAX_FILE + 2);
+        read = text != NULL;
+        if (text) {
+            now = fingerprint(text, fread(text, 1, MAX_FILE + 1, f));
+            memset(text, 0, MAX_FILE + 2); /* it may hold the password */
+            free(text);
+        }
+        fclose(f);
+    }
+    esp_vfs_fat_sdcard_unmount(BSP_SD_MOUNT_POINT, bsp_sdcard);
+    bsp_sdcard = NULL;
+    return read && now != s_seen;
 }
 
 const settings_t *settings_get(void)

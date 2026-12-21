@@ -11,5 +11,8 @@
  * `wifi_name` for what the screen says while it joins. Until the first data, the status screen
  * says how far it has got. */
 void birdy_start(const char *base_url, const char *wifi_name);
+/* Save the address Birdy's name last had, if it has changed, for when the name goes unanswered.
+ * Writes to flash, which a task with its stack in PSRAM (Birdy's) mustn't: main's loop calls it. */
+void birdy_remember(void);
 /* For the console: what it last heard from Birdy, and when. */
 void birdy_print_status(void);

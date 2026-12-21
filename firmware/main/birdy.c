@@ -18,8 +18,11 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "lvgl.h"
+#include "lwip/inet.h"
+#include "lwip/netdb.h"
 #include "net.h"
 #include "night.h"
+#include "nvs.h"
 #include "ui/live.h"
 #include "ui/screens.h"
 
@@ -37,8 +40,87 @@ static const char *TAG = "birdy";
 #define POOL 8192                           /* each snapshot's strings */
 #define SUN_RETRY_MS (10 * 60 * 1000)       /* the sunset, when Birdy didn't answer */
 
-static char s_base[128];
+static char s_base[128]; /* Birdy's address as on the card: "http://mac-mini.local:3001" */
 static char s_wifi[33];
+
+/* ---- Finding Birdy. A name like mac-mini.local is asked for on the network (mDNS), and over Wi-Fi
+ * the answer doesn't always come: in testing, a Mac went unanswered for 18 minutes and then answered
+ * every time. So the address the name last had is kept, in NVS too, and used when nobody answers.
+ * Requests go to that address (s_at); the name stays for what the screen says. ---- */
+
+static char s_host[64];   /* the name in s_base, "mac-mini.local" (or a number: then it's simply that) */
+static char s_scheme[12]; /* "http://" */
+static char s_rest[48];   /* after the name: ":3001" and any path */
+static char s_addr[16];   /* the address the name last had, "192.168.1.20", or "" */
+static char s_at[96];     /* the base URL requests go to, with s_addr, or "" before Birdy is found */
+static bool s_lost;       /* the name went unanswered, with no address from before */
+static bool s_addr_new;   /* s_addr changed: birdy_remember() saves it */
+
+static void split_base(void)
+{
+    const char *p = strstr(s_base, "://");
+    const char *host = p ? p + 3 : s_base;
+    snprintf(s_scheme, sizeof(s_scheme), "%.*s", (int)(host - s_base), s_base);
+    const size_t n = strcspn(host, ":/");
+    snprintf(s_host, sizeof(s_host), "%.*s", (int)n, host);
+    snprintf(s_rest, sizeof(s_rest), "%s", host + n);
+}
+
+/* Look Birdy's name up (lwIP keeps answers for their lifetime, so mostly this is quick), and set
+ * s_at. False if there's nowhere to send a request. */
+static bool find_birdy(void)
+{
+    const struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM};
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(s_host, NULL, &hints, &res) == 0 && res) {
+        char ip[16];
+        inet_ntoa_r(((const struct sockaddr_in *)res->ai_addr)->sin_addr, ip, sizeof(ip));
+        if (strcmp(ip, s_addr) != 0) {
+            ESP_LOGI(TAG, "Birdy (%s) is at %s", s_host, ip);
+            lv_lock(); /* birdy_remember() copies it from main's task */
+            snprintf(s_addr, sizeof(s_addr), "%s", ip);
+            s_addr_new = true;
+            lv_unlock();
+        }
+        s_lost = false;
+    } else if (s_addr[0]) {
+        ESP_LOGW(TAG, "No answer for %s: trying its last address, %s", s_host, s_addr);
+    } else {
+        ESP_LOGW(TAG, "No answer for %s, and no address for it from before", s_host);
+        s_lost = true;
+    }
+    if (res) {
+        freeaddrinfo(res);
+    }
+    if (!s_addr[0]) {
+        return false;
+    }
+    snprintf(s_at, sizeof(s_at), "%s%s%s", s_scheme, s_addr, s_rest);
+    return true;
+}
+
+#define NVS_NS "birdy"
+
+/* The address from before, if it was for this name. */
+static void recall_addr(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    char host[sizeof(s_host)] = "";
+    size_t n = sizeof(host);
+    if (nvs_get_str(h, "host", host, &n) == ESP_OK && !strcmp(host, s_host)) {
+        n = sizeof(s_addr);
+        if (nvs_get_str(h, "addr", s_addr, &n) != ESP_OK) {
+            s_addr[0] = '\0';
+        }
+    }
+    nvs_close(h);
+    if (s_addr[0]) {
+        ESP_LOGI(TAG, "Birdy (%s) was last at %s", s_host, s_addr);
+    }
+}
 
 /* ---- HTTP: a GET into a growing buffer in PSRAM ---- */
 
@@ -459,7 +541,7 @@ static void widen(char *url, size_t cap)
 static int64_t fetch_photo(const char *sci, body_t *jpeg)
 {
     char url[256];
-    int n = snprintf(url, sizeof(url), "%s/api/images/", s_base);
+    int n = snprintf(url, sizeof(url), "%s/api/images/", s_at);
     for (const char *c = sci; *c && n < (int)sizeof(url) - 4; c++) {
         n += *c == ' ' ? snprintf(url + n, sizeof(url) - n, "%%20") : snprintf(url + n, sizeof(url) - n, "%c", *c);
     }
@@ -585,7 +667,7 @@ static void fetch_photos(void)
 static bool read_today(void)
 {
     char url[192];
-    snprintf(url, sizeof(url), "%s/api/today", s_base);
+    snprintf(url, sizeof(url), "%s/api/today", s_at);
     body_t b;
     const int status = http_get(url, &b, 256 * 1024, 10000);
     if (status != 200) {
@@ -617,7 +699,7 @@ static bool read_today(void)
 static bool read_facts(void)
 {
     char url[192];
-    snprintf(url, sizeof(url), "%s/api/insights", s_base);
+    snprintf(url, sizeof(url), "%s/api/insights", s_at);
     body_t b;
     const int status = http_get(url, &b, 1024 * 1024, 20000);
     if (status != 200) {
@@ -662,7 +744,7 @@ static void read_sun(void)
     struct tm f;
     gmtime_r(&from, &f);
     char url[256];
-    snprintf(url, sizeof(url), "%s/api/series/days?from=%04d-%02d-%02d&to=%s", s_base, f.tm_year + 1900,
+    snprintf(url, sizeof(url), "%s/api/series/days?from=%04d-%02d-%02d&to=%s", s_at, f.tm_year + 1900,
              f.tm_mon + 1, f.tm_mday, date);
     body_t b;
     const int status = http_get(url, &b, 64 * 1024, 10000);
@@ -719,7 +801,13 @@ static void show_progress(void)
         if (!s_base[0]) {
             snprintf(title, sizeof(title), "Where's Birdy?");
             snprintf(detail, sizeof(detail),
-                     "Add Birdy's address to the settings card, as birdy = http://birdnetpi.local:3001");
+                     "Add Birdy's address to the settings card, as \"birdy\": \"http://birdnetpi.local:3001\"");
+        } else if (s_lost) {
+            snprintf(title, sizeof(title), "Can't find Birdy");
+            snprintf(detail, sizeof(detail),
+                     "Nothing on the network answers to %s. Is Birdy's computer on? Its IP address (like "
+                     "192.168.1.20) works on the settings card too.",
+                     s_host);
         } else if (s_misses == 0) {
             snprintf(title, sizeof(title), "Looking for Birdy\u2026");
             snprintf(detail, sizeof(detail), "At %s", s_base);
@@ -748,7 +836,7 @@ static void task(void *arg)
         }
         if (now_ms() >= next_today) {
             next_today = now_ms() + TODAY_EVERY_MS;
-            if (read_today()) {
+            if (find_birdy() && read_today()) {
                 s_misses = 0;
                 s_last_ok_ms = now_ms();
             } else if (++s_misses >= UNREACHABLE_AFTER && s_today && !s_unreachable) {
@@ -776,6 +864,8 @@ void birdy_start(const char *base_url, const char *wifi_name)
 {
     snprintf(s_base, sizeof(s_base), "%s", base_url);
     snprintf(s_wifi, sizeof(s_wifi), "%s", wifi_name);
+    split_base();
+    recall_addr();
     /* TLS and JSON want a deep stack. Internal RAM is scarce (the display's DMA buffers), so it's
      * in PSRAM: fine for a task that never writes to flash. */
     if (xTaskCreatePinnedToCoreWithCaps(task, "birdy", 12 * 1024, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
@@ -783,11 +873,33 @@ void birdy_start(const char *base_url, const char *wifi_name)
     }
 }
 
+void birdy_remember(void)
+{
+    char host[sizeof(s_host)], addr[sizeof(s_addr)];
+    lv_lock(); /* find_birdy() changes the address under it */
+    const bool changed = s_addr_new;
+    s_addr_new = false;
+    snprintf(host, sizeof(host), "%s", s_host);
+    snprintf(addr, sizeof(addr), "%s", s_addr);
+    lv_unlock();
+    if (!changed) {
+        return;
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_str(h, "host", host);
+        nvs_set_str(h, "addr", addr);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
 void birdy_print_status(void)
 {
     static const char *NET[] = {"joining", "connected", "network not found", "refused (password?)"};
     printf("Wi-Fi: %s, %s %s\n", s_wifi, NET[net_state()], net_address());
-    printf("Birdy: %s\n", s_base[0] ? s_base : "(not set)");
+    printf("Birdy: %s%s%s%s\n", s_base[0] ? s_base : "(not set)", s_addr[0] ? " (at " : "", s_addr,
+           s_addr[0] ? (s_lost ? ", not answering to its name)" : ")") : (s_lost ? " (no answer to its name)" : ""));
     if (s_last_ok_ms < 0) {
         printf("Not reached yet (%d misses)\n", s_misses);
     } else {

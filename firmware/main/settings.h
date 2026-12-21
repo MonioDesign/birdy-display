@@ -11,7 +11,8 @@
  *       "bedtime": "22:30"
  *     }
  *
- * A value left as "" keeps the one saved before. A file that isn't right is reported on screen. */
+ * The card is read as it is: a value left as "" is blank. Without a card, the display keeps what it
+ * last read. A file that isn't right is reported on screen. */
 #pragma once
 
 #include <stdbool.h>
@@ -37,5 +38,9 @@ typedef enum {
 settings_card_t settings_init(void);
 const settings_t *settings_get(void);
 bool settings_have_wifi(void);
+/* While setting up: whether the card in the slot holds something other than what was last read,
+ * as when it comes back with the file filled in, or goes in for the first time. A card taken out
+ * isn't a change: it's on its way to a computer. Mounts the card for a moment each time. */
+bool settings_card_changed(void);
 /* What's wrong with the file on the card, as a sentence for the screen, or NULL. */
 const char *settings_mistake(void);
