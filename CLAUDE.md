@@ -21,7 +21,7 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/main/net.c` | Joins the home Wi-Fi and keeps trying; tells "not found" from "refused" |
 | `firmware/main/birdy.c` | Reads Birdy (`/api/today`, `/api/insights`, `/api/series/days`, `/api/images`), fetches the photos, hands it all to the screens |
 | `firmware/main/night.c` | The clock (Birdy's) and the night: dimmer from dusk, dark from bedtime to the dawn chorus |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message` |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message`, `wifi` |
 | `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
 | `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
 | `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
@@ -129,7 +129,9 @@ behind that are in `orientation.c`.
   found or refusing the password, Birdy's name not found, Birdy not answering), and the display
   checks the card every 3 s: put back changed, it restarts itself with it, so nobody needs to know
   to unplug it. A card taken out isn't a change. Once Birdy's data is showing, a changed card waits
-  for the next power-on. The password is never logged.
+  for the next power-on. The password is never logged. Without a card reader, `tools/device.py
+  wifi` sets the Wi-Fi over USB (it asks for the password without showing it); a card in the slot
+  still wins at the next power-on, so take it out first.
 - **Phone setup, later and optional:** a QR code joins a "Birdy Display" network, a captive page in
   Birdy's look picks the Wi-Fi, the device looks for Birdy on the network, and a settings page at
   `http://birdy-display.local` changes things afterwards. Holding KEY at power-on forgets the Wi-Fi.
@@ -254,6 +256,7 @@ tools/.venv/bin/python tools/device.py accel                 # the IMU and the r
 tools/.venv/bin/python tools/device.py run "birdy"           # uptime, last restart, Wi-Fi, Birdy, memory, night
 tools/.venv/bin/python tools/device.py run "night 23:10"     # pretend it's 23:10; "night off" for the real time
 tools/.venv/bin/python tools/device.py run 'message "Hello"' # try a message's wording (not kept)
+tools/.venv/bin/python tools/device.py wifi                  # join another Wi-Fi without the card
 tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log
 python3 tools/gen_tokens.py [path/to/birdy/frontend/src/styles/tokens.css]   # default: public repo
 tools/.venv/bin/python tools/gen_fonts.py                    # needs Node for npx lv_font_conv

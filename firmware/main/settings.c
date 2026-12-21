@@ -263,6 +263,21 @@ static settings_card_t read_card(void)
     return result;
 }
 
+const char *settings_set_wifi(const char *name, const char *password)
+{
+    const size_t n = strlen(name), p = strlen(password);
+    if (n == 0 || n >= sizeof(s.wifi_name)) {
+        return "the Wi-Fi's name is 1 to 32 characters";
+    }
+    if (p != 0 && (p < 8 || p >= sizeof(s.wifi_password))) {
+        return "a Wi-Fi password is 8 to 64 characters, or none for an open network";
+    }
+    snprintf(s.wifi_name, sizeof(s.wifi_name), "%s", name);
+    snprintf(s.wifi_password, sizeof(s.wifi_password), "%s", password);
+    save();
+    return NULL;
+}
+
 settings_card_t settings_init(void)
 {
     load();

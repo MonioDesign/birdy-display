@@ -5,12 +5,14 @@
     tools/.venv/bin/python tools/device.py screenshot shot.png
     tools/.venv/bin/python tools/device.py run "rotate 90"
     tools/.venv/bin/python tools/device.py accel
+    tools/.venv/bin/python tools/device.py wifi      # join another Wi-Fi; asks for the password unshown
 
 The port is found by Espressif's USB ID; pass --port to choose. Close idf.py monitor first: only
 one program can hold the port.
 """
 import argparse
 import base64
+import getpass
 import re
 import sys
 import time
@@ -119,7 +121,13 @@ def main():
     rn = sub.add_parser("run", help="run a console command")
     rn.add_argument("command")
     sub.add_parser("accel", help="the accelerometer and the rotation it asks for")
+    sub.add_parser("wifi", help="join another Wi-Fi, without the card (asks for the password unshown)")
     args = ap.parse_args()
+
+    if args.cmd == "wifi":
+        print("Take the settings card out of the display first, if it's in: at power-on the card wins.")
+        name = input("The Wi-Fi's name: ")
+        password = getpass.getpass("Its password (not shown; press Return if it has none): ")
 
     ser = open_port(args.port or find_port())
     if args.cmd == "log":
@@ -132,6 +140,13 @@ def main():
         print(run(ser, args.command).replace("birdy>", "").strip())
     elif args.cmd == "accel":
         print(run(ser, "accel").replace("birdy>", "").strip())
+    elif args.cmd == "wifi":
+        def quote(v):
+            return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        text = run(ser, f"wifi {quote(name)} {quote(password)}", seconds=5, until=b"Restarting")
+        # Only the display's answer: the echo of the command holds the password
+        reply = [line for line in text.splitlines() if line.startswith(("Saved", "Not saved", "usage"))]
+        print(reply[0] if reply else "No answer from the display. Is another program using its port?")
 
 
 if __name__ == "__main__":

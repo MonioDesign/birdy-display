@@ -46,5 +46,8 @@ bool settings_card_changed(void);
 bool settings_message_pending(void);
 /* The message has been tapped: don't show it again (unless the card's message changes). */
 void settings_message_seen(void);
+/* Another Wi-Fi without a card reader (the console's `wifi`): saved as if read from a card, to join
+ * from the next start. A card in the slot still wins at power-on. NULL, or what's wrong. */
+const char *settings_set_wifi(const char *name, const char *password);
 /* What's wrong with the file on the card, as a sentence for the screen, or NULL. */
 const char *settings_mistake(void);

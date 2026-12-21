@@ -17,6 +17,7 @@
 #include "mbedtls/base64.h"
 #include "night.h"
 #include "orientation.h"
+#include "settings.h"
 #include "ui/screens.h"
 
 static const char *TAG = "console";
@@ -72,6 +73,28 @@ static int cmd_message(int argc, char **argv)
     screens_preview_message(text);
     lv_unlock();
     printf("Showing %u characters\n", (unsigned)strlen(text));
+    return 0;
+}
+
+/* Join another Wi-Fi without the card: saved as if read from one, then a restart to join it.
+ * `tools/device.py wifi` asks for the password without showing it; nothing here prints it. */
+static int cmd_wifi(int argc, char **argv)
+{
+    if (argc < 2 || argc > 3) {
+        printf("usage: wifi \"Name\" [\"password\"]\n");
+        return 1;
+    }
+    const char *password = argc > 2 ? argv[2] : "";
+    const char *wrong = settings_set_wifi(argv[1], password);
+    if (wrong) {
+        printf("Not saved: %s\n", wrong);
+        return 1;
+    }
+    printf("Saved: a %u-character name, %s. Restarting to join it\n", (unsigned)strlen(argv[1]),
+           password[0] ? "with a password" : "open");
+    fflush(stdout);
+    vTaskDelay(pdMS_TO_TICKS(500));
+    esp_restart();
     return 0;
 }
 
@@ -232,6 +255,8 @@ void devconsole_start(void)
         {.command = "birdy", .help = "The Wi-Fi, Birdy's address and what it last said", .func = cmd_birdy},
         {.command = "message", .help = "message \"Words\": try a message on the message screen (not saved)",
          .func = cmd_message},
+        {.command = "wifi", .help = "wifi \"Name\" [\"password\"]: join another Wi-Fi (a card still wins)",
+         .func = cmd_wifi},
         {.command = "night", .help = "night [HH:MM|off]: the clock and the night, or pretend it's HH:MM",
          .func = cmd_night},
     };
