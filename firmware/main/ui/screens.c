@@ -1,4 +1,13 @@
-/* Moving between the screens: by swipe through the day screens, or by name from the console.
+/* Moving between the screens: by swipe through the day screens, by themselves when nobody's
+ * touching it, or by name from the console.
+ *
+ * Left and right go through Just heard, Today, Top five and a fact; on the fact, a tap or a swipe up
+ * goes to the next fact and a swipe down to the one before. Left alone for a minute, it moves on
+ * every 30 s, a new fact each time round, and goes back to Just heard for a bird Birdy calls notable
+ * ("First this week"). Every bird would be too often: in a garden it's one a minute or more.
+ *
+ * Screens change on LVGL's next cycle (lv_async_call), never inside the touch's event: loading a
+ * screen deletes the old one, and LVGL is still delivering the event to it.
  *
  * The screens show Birdy's data once there is some (screens_set_live), and are rebuilt each time it
  * changes; before that, a status screen says how far the display has got. The console can still show
@@ -11,6 +20,7 @@
  * can't do quickly enough. */
 #include <string.h>
 
+#include <stdint.h>
 #include <stdio.h>
 
 #include "display.h"
@@ -42,8 +52,14 @@ static bool s_dimming;                             /* dimming down, to show s_cu
 static uint32_t s_t0;                              /* when the change began, for the log */
 static int32_t s_dim = 255;                        /* where the dip has got to */
 
+#define IDLE_STEP_MS 30000        /* left alone, a new screen this often */
+#define IDLE_AFTER_TOUCH_MS 60000 /* ...starting this long after the last touch */
+
 static const birdy_live_t *s_live; /* Birdy's data, or NULL before the first */
 static int s_fact;                 /* which of the facts the fact screen shows */
+static uint32_t s_shown_at;        /* lv_tick_get() when this screen was shown */
+static bool s_swiped;              /* this touch was a swipe, so it isn't a tap too */
+static char s_notable[96];         /* the notable bird last shown for: "Redwing 13:52" */
 static char s_status[3][192];      /* the status screen's eyebrow, title and detail */
 
 /* Nothing heard yet: a Birdy with no detections at all. */
@@ -75,7 +91,7 @@ static lv_obj_t *build_live(screen_id_t id)
     case SCREEN_TOP_FIVE:
         return screen_top_five_create(l->top, l->top_n);
     case SCREEN_FACT:
-        return l->fact_n ? screen_fact_create(&l->facts[s_fact % l->fact_n]) : NULL;
+        return l->fact_n ? screen_fact_create(&l->facts[((s_fact % l->fact_n) + l->fact_n) % l->fact_n]) : NULL;
     case SCREEN_FACT_BIRD:
         /* From the console: the next fact about one bird */
         for (int i = 0; i < l->fact_n; i++) {
@@ -121,14 +137,84 @@ static lv_obj_t *build(screen_id_t id)
     }
 }
 
-static void on_gesture(lv_event_t *e)
+typedef enum {
+    GO_NEXT,      /* the next day screen, as a swipe left */
+    GO_PREV,
+    GO_FACT_NEXT, /* on the fact screen: the next fact */
+    GO_FACT_PREV,
+} go_t;
+
+static void go(void *what)
 {
-    const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
-    if (dir == LV_DIR_LEFT) {
+    switch ((go_t)(intptr_t)what) {
+    case GO_NEXT:
         screens_step(1);
-    } else if (dir == LV_DIR_RIGHT) {
+        break;
+    case GO_PREV:
         screens_step(-1);
+        break;
+    case GO_FACT_NEXT:
+    case GO_FACT_PREV:
+        if (s_current == SCREEN_FACT && s_live && s_live->fact_n > 1) {
+            s_fact += (go_t)(intptr_t)what == GO_FACT_NEXT ? 1 : -1;
+            screens_show(SCREEN_FACT);
+        }
+        break;
     }
+}
+
+static void later(go_t what)
+{
+    lv_async_call(go, (void *)(intptr_t)what);
+}
+
+static void on_touch(lv_event_t *e)
+{
+    switch (lv_event_get_code(e)) {
+    case LV_EVENT_PRESSED:
+        s_swiped = false;
+        break;
+    case LV_EVENT_GESTURE: {
+        s_swiped = true;
+        const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+        if (dir == LV_DIR_LEFT) {
+            later(GO_NEXT);
+        } else if (dir == LV_DIR_RIGHT) {
+            later(GO_PREV);
+        } else if (dir == LV_DIR_TOP) {
+            later(GO_FACT_NEXT);
+        } else if (dir == LV_DIR_BOTTOM) {
+            later(GO_FACT_PREV);
+        }
+        break;
+    }
+    case LV_EVENT_CLICKED:
+        if (!s_swiped) { /* LVGL sends a click at the end of a swipe too */
+            later(GO_FACT_NEXT);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* Presses and clicks land on whatever box is under the finger: let them reach the screen. */
+static lv_obj_tree_walk_res_t bubble(lv_obj_t *obj, void *user_data)
+{
+    lv_obj_set_event_bubble(obj, true);
+    return LV_OBJ_TREE_WALK_NEXT;
+}
+
+/* Left alone, move on now and then. Runs in LVGL's timer, so it may change the screen itself. */
+static void idle_tick(lv_timer_t *t)
+{
+    if (!s_live || s_current >= SCREEN_DAY_COUNT || s_dimming) {
+        return; /* a state, or a screen from the console: stay */
+    }
+    if (lv_display_get_inactive_time(NULL) < IDLE_AFTER_TOUCH_MS || lv_tick_elaps(s_shown_at) < IDLE_STEP_MS) {
+        return;
+    }
+    screens_step(1);
 }
 
 static void dim_exec(void *var, int32_t v)
@@ -142,7 +228,10 @@ static void load(screen_id_t id)
     const uint32_t t0 = esp_log_timestamp();
     lv_obj_t *scr = build(id);
     if (id != SCREEN_STATUS) { /* no swiping from "joining the Wi-Fi" into sample data */
-        lv_obj_add_event_cb(scr, on_gesture, LV_EVENT_GESTURE, NULL);
+        lv_obj_tree_walk(scr, bubble, NULL);
+        lv_obj_add_event_cb(scr, on_touch, LV_EVENT_PRESSED, NULL);
+        lv_obj_add_event_cb(scr, on_touch, LV_EVENT_GESTURE, NULL);
+        lv_obj_add_event_cb(scr, on_touch, LV_EVENT_CLICKED, NULL);
     }
     lv_screen_load_anim(scr, LV_SCREEN_LOAD_ANIM_NONE, 0, 0, true);
     ESP_LOGI(TAG, "%s (built in %lu ms)", NAMES[id], (unsigned long)(esp_log_timestamp() - t0));
@@ -176,6 +265,7 @@ void screens_show(screen_id_t id)
         return;
     }
     s_current = id;
+    s_shown_at = lv_tick_get();
     lv_obj_t *active = lv_screen_active();
     if (!s_dip || !active || lv_obj_get_child_count(active) == 0) {
         load(id); /* a cut, or the first screen, while the panel is still dark */
@@ -258,12 +348,34 @@ void screens_step(int step)
     screens_show((screen_id_t)at);
 }
 
+/* A notable bird not shown for yet ("First this week"), while nobody's using the screen. */
+static bool notable_news(const birdy_live_t *live)
+{
+    const birdy_latest_t *l = live->latest;
+    if (!l || !l->notable || live->unreachable_since) {
+        return false;
+    }
+    char key[sizeof(s_notable)];
+    snprintf(key, sizeof(key), "%s %s", l->common_name ? l->common_name : "", l->time ? l->time : "");
+    if (!strcmp(key, s_notable)) {
+        return false;
+    }
+    const bool first = !s_notable[0];
+    strcpy(s_notable, key);
+    return !first && s_current < SCREEN_DAY_COUNT && lv_display_get_inactive_time(NULL) >= IDLE_AFTER_TOUCH_MS;
+}
+
 void screens_set_live(const birdy_live_t *live)
 {
     const bool first = !s_live;
     s_live = live;
+    const bool news = notable_news(live);
     if (first) {
         ESP_LOGI(TAG, "Birdy's data has arrived");
+        lv_timer_create(idle_tick, 1000, NULL);
+        screens_show(SCREEN_JUST_HEARD);
+    } else if (news && s_current != SCREEN_JUST_HEARD) {
+        ESP_LOGI(TAG, "A notable bird: %s", s_notable);
         screens_show(SCREEN_JUST_HEARD);
     } else if (s_current < SCREEN_DAY_COUNT || s_current == SCREEN_OUT_OF_REACH) {
         if (!s_dimming) {

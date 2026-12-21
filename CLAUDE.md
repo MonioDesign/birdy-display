@@ -148,10 +148,16 @@ behind that are in `orientation.c`.
   - **Setup:** a QR code that joins the display's own "Birdy Display" Wi-Fi.
   - **Night:** the screen sleeps after dusk and wakes for the dawn chorus. Touched, it shows a dim
     clock, the day's totals against usual and when it wakes.
-  - Swipe left and right through the day screens: Just heard, Today, Top five and a fact, which
-    moves on to Birdy's next fact each time it's swiped to. Every screen can still be shown from the
-    console (`screen out-of-reach`); before Birdy's data they use the sample data.
-  - Each screen is rebuilt with a straight cut when Birdy's data changes.
+  - Swipe left and right through the day screens: Just heard, Today, Top five and a fact. On the
+    fact, a tap or a swipe up shows the next fact, a swipe down the one before.
+  - Left alone for a minute, it moves on every 30 s by itself (a new fact each time round), and
+    goes back to Just heard for a bird Birdy calls notable ("First this week"). Not for every bird:
+    a garden hears one a minute or more, so the other screens would hardly be seen.
+  - Every screen can still be shown from the console (`screen out-of-reach`); before Birdy's data
+    they use the sample data. Each screen is rebuilt with a straight cut when Birdy's data changes.
+  - Screens change on LVGL's next cycle (`lv_async_call`), never inside a touch's event handler:
+    loading a screen deletes the old one while LVGL is still delivering the event to it, which
+    corrupted the heap and restarted the device.
 - **Screens change with a straight cut** (chosen on the glass). A full redraw takes about 100 ms
   here (QSPI, software rotation, 40-line buffers), so LVGL's own fades and slides stutter. The
   alternative, kept behind `transition dip` in the console, dips through black with the panel's
@@ -207,7 +213,7 @@ tools/.venv/bin/python tools/device.py screenshot shot.png   # what LVGL draws, 
 tools/.venv/bin/python tools/device.py run "screen today"    # show a screen; "screen" alone lists them
 tools/.venv/bin/python tools/device.py run "rotate 270"      # or 0, 90, 180, auto; also "brightness 40"
 tools/.venv/bin/python tools/device.py accel                 # the IMU and the rotation it asks for
-tools/.venv/bin/python tools/device.py run "birdy"           # Wi-Fi, Birdy, the last data, free memory
+tools/.venv/bin/python tools/device.py run "birdy"           # uptime, last restart, Wi-Fi, Birdy, memory
 tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log
 python3 tools/gen_tokens.py [path/to/birdy/frontend/src/styles/tokens.css]   # default: public repo
 tools/.venv/bin/python tools/gen_fonts.py                    # needs Node for npx lv_font_conv

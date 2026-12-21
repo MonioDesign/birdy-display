@@ -67,7 +67,8 @@ void app_main(void)
 
     vTaskDelay(pdMS_TO_TICKS(200)); /* let the first frame reach the panel before lighting it */
     display_set_brightness(BRIGHTNESS_DEFAULT);
-    ESP_LOGI(TAG, "Showing the first screen at %d degrees", rotation * 90);
+    ESP_LOGI(TAG, "Showing the first screen at %d degrees (last restart: %s)", rotation * 90,
+             devconsole_reset_reason());
 
     orientation_start();
     devconsole_start();

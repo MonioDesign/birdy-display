@@ -9,6 +9,8 @@
 #include "display.h"
 #include "esp_console.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl.h"
@@ -21,8 +23,34 @@ static const char *TAG = "console";
 /* 57 bytes become one 76-character line of base64. */
 #define B64_IN 57
 
+const char *devconsole_reset_reason(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:
+        return "power on";
+    case ESP_RST_SW:
+        return "restarted by the firmware";
+    case ESP_RST_PANIC:
+        return "crash (a core dump is in flash)";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+        return "watchdog: something hung";
+    case ESP_RST_BROWNOUT:
+        return "brownout: the power dipped";
+    case ESP_RST_USB:
+        return "over USB (flashing or the serial port)";
+    case ESP_RST_DEEPSLEEP:
+        return "woke from deep sleep";
+    default:
+        return "other";
+    }
+}
+
 static int cmd_birdy(int argc, char **argv)
 {
+    const int64_t up_s = esp_timer_get_time() / 1000000;
+    printf("Up %lldh %02lldm; last restart: %s\n", up_s / 3600, (up_s / 60) % 60, devconsole_reset_reason());
     birdy_print_status();
     return 0;
 }
