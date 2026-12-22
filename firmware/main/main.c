@@ -41,11 +41,13 @@ static void nvs_start(void)
     ESP_ERROR_CHECK(err);
 }
 
-/* The first screen: how far setting up has got. */
-static void show_start(settings_card_t card)
+/* The first screen: how far setting up has got. With nothing to join yet, the sample birds are
+ * shown meanwhile (`demo`), and the screen says so. */
+static void show_start(settings_card_t card, bool demo)
 {
     const settings_t *s = settings_get();
     char detail[320];
+    const char *meanwhile = demo ? " Until then, the birds on the other screens are a sample." : "";
     if (card == SETTINGS_CARD_MISTAKE) {
         snprintf(detail, sizeof(detail), "%s Fix it on a computer and put the card back.", settings_mistake());
         screens_set_status("SET UP", "The settings card needs a fix", detail);
@@ -53,17 +55,17 @@ static void show_start(settings_card_t card)
         snprintf(detail, sizeof(detail), "Connecting to \u201c%s\u201d.", s->wifi_name);
         screens_set_status("WI-FI", "Joining the Wi-Fi\u2026", detail);
     } else if (card == SETTINGS_CARD_TEMPLATE) {
-        screens_set_status("SET UP", "Fill in the settings card",
-                           "The microSD card now has a file called " SETTINGS_FILE ". Take the card out, fill "
-                           "the file in on a computer and put the card back.");
+        snprintf(detail, sizeof(detail), "The microSD card now has a file called " SETTINGS_FILE ". Take the "
+                 "card out, fill the file in on a computer and put the card back.%s", meanwhile);
+        screens_set_status("SET UP", "Fill in the settings card", detail);
     } else if (card == SETTINGS_CARD_READ) {
-        screens_set_status("SET UP", "No Wi-Fi on the card",
-                           "Add the Wi-Fi's name and password to " SETTINGS_FILE " on the microSD card, on a "
-                           "computer, and put the card back.");
+        snprintf(detail, sizeof(detail), "Add the Wi-Fi's name and password to " SETTINGS_FILE " on the microSD "
+                 "card, on a computer, and put the card back.%s", meanwhile);
+        screens_set_status("SET UP", "No Wi-Fi on the card", detail);
     } else {
-        screens_set_status("SET UP", "Put in the settings card",
-                           "Put a microSD card in the slot on the side. The display will make a settings file on "
-                           "it to fill in on a computer.");
+        snprintf(detail, sizeof(detail), "Put a microSD card in the slot on the side. The display will make a "
+                 "settings file on it to fill in on a computer.%s", meanwhile);
+        screens_set_status("SET UP", "Put in the settings card", detail);
     }
 }
 
@@ -76,12 +78,17 @@ void app_main(void)
     const settings_card_t card = settings_init();
 
     const int brightness = settings_get_level("brightness", BRIGHTNESS_DEFAULT);
+    /* Nothing to join, as it comes out of the box: the sample birds until the card says where. */
+    const bool demo = card != SETTINGS_CARD_MISTAKE && !settings_have_wifi();
     lv_lock();
     if (settings_message_pending()) {
         screens_set_message(settings_get()->message, settings_message_seen);
     }
     screens_set_settings(settings_get_level("autoplay", 0), save_levels);
-    show_start(card);
+    show_start(card, demo);
+    if (demo) {
+        screens_start_demo(); /* the message first, if there is one */
+    }
     lv_unlock();
 
     vTaskDelay(pdMS_TO_TICKS(200)); /* let the first frame reach the panel before lighting it */
@@ -101,14 +108,15 @@ void app_main(void)
         birdy_start(s->birdy, s->wifi_name);
     }
 
-    /* While a setup screen is up (no card, the file to fill in or fix, the Wi-Fi or Birdy not
-     * found), watch for the card coming back changed and start again with it, so nobody has to
-     * know to unplug the display. Once Birdy's data is showing, a changed card waits for a restart. */
+    /* While a setup screen or the sample birds are up (no card, the file to fill in or fix, the
+     * Wi-Fi or Birdy not found), watch for the card coming back changed and start again with it, so
+     * nobody has to know to unplug the display. Once Birdy's data is showing, a changed card waits
+     * for a restart. */
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(3000));
         birdy_remember(); /* Birdy's last address, saved from here: this task's stack is internal RAM */
         lv_lock();
-        const bool setting_up = screens_current() == SCREEN_STATUS;
+        const bool setting_up = demo || screens_current() == SCREEN_STATUS;
         lv_unlock();
         if (setting_up && settings_card_changed()) {
             ESP_LOGI(TAG, "The settings card has changed: starting again with it");

@@ -6,7 +6,7 @@ Waveshare ESP32-S3-Touch-AMOLED-2.16 and reads Birdy's API over the home Wi-Fi.
 
 **Where it is:** the firmware joins the Wi-Fi from a settings file on a microSD card, reads Birdy
 and shows the first version's screens in Birdy's look with its data and Wikipedia's photos: swipe
-between them, and the IMU turns them. It dims at dusk, sleeps from bedtime to the dawn chorus and
+between them, and the IMU turns them. Out of the box, with no Wi-Fi to join, it shows sample birds. It dims at dusk, sleeps from bedtime to the dawn chorus and
 moves its layout now and then for the AMOLED. It plays each bird's recording through its speaker,
 on a tap or, if chosen on its settings screen, as each bird is heard. Tested against Birdy's public
 release with made-up birds and recordings (`tools/fake_birdnet.py`). Not yet: the phone setup.
@@ -133,7 +133,8 @@ behind that are in `orientation.c`.
   found or refusing the password, Birdy's name not found, Birdy not answering), and the display
   checks the card every 3 s: put back changed, it restarts itself with it, so nobody needs to know
   to unplug it. A card taken out isn't a change. Once Birdy's data is showing, a changed card waits
-  for the next power-on. The password is never logged. Without a card reader, `tools/device.py
+  for the next power-on. With nothing to join at all (no card, or no Wi-Fi on it, and none saved: as
+  it comes out of the box), it runs a demo meanwhile (see Screens). The password is never logged. Without a card reader, `tools/device.py
   wifi` sets the Wi-Fi over USB (it asks for the password without showing it); a card in the slot
   still wins at the next power-on, so take it out first.
 - **Phone setup, later and optional:** a QR code joins a "Birdy Display" network, a captive page in
@@ -201,7 +202,14 @@ behind that are in `orientation.c`.
   - **Play new birds** (autoplay): each new recording plays as it arrives, on Just heard; on another
     day screen only after a minute untouched, moving to Just heard to play it. Not the bird already
     there when the data first comes, not asleep, not when Birdy can't be reached.
-  - **A message** (the card's `message`): the first time the birds appear, before Just heard, in
+  - **The demo** (`screens_start_demo`, from `main.c`): with no Wi-Fi to join, the sample birds go
+    round as the day screens do (Just heard, Today, Top five, both facts), each marked "SAMPLE
+    BIRDS" along the bottom (`make_room` lifts the facts and Top five clear of it), with the
+    status screen saying what to put on the card as the sixth. Swipes and the settings screen work;
+    the sample's play button is faded (no recording on the display); there's no night (no clock
+    without Birdy). Putting a card in restarts it, as on any setup screen.
+  - **A message** (the card's `message`): the first time the birds appear (the demo's, when there's
+    no Wi-Fi yet, so it's the first thing seen out of the box), before Just heard, in
     Birdy's serif when it's short (Section, then Takeaway) and its body text when it's long, with
     "Tap to see what Birdy has heard". Any touch moves on, and it isn't shown again: NVS
     `msg_seen` keeps a hash of the message tapped, so a different message shows once more. It's

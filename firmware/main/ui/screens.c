@@ -17,6 +17,11 @@
  * changes; before that, a status screen says how far the display has got. The console can still show
  * any screen from the sample data until the first data arrives.
  *
+ * With nothing to join yet (screens_start_demo: no Wi-Fi on the card or saved, as it comes out of the
+ * box), it shows the sample birds, marked as a sample, with the status screen saying what to put on
+ * the card among them: swipes and the idle rotation go through them all. The card's message comes
+ * first, so it's the first thing seen.
+ *
  * A change of screen is a straight cut, or (`transition dip` in the console) a dip through black:
  * the panel dims (Birdy's fast motion), the new screen is drawn while it's dark, and it comes back
  * up (base motion). Only the panel's brightness changes, so the dip is smooth; a cross-fade in
@@ -99,6 +104,7 @@ static void (*s_save)(int volume, int brightness, bool autoplay);
 static bool s_settings_dirty;      /* changed on the settings screen, not saved yet */
 static screen_id_t s_settings_from = SCREEN_JUST_HEARD; /* where the settings screen goes back to */
 static bool s_sample;              /* the sample data even with Birdy's (the console's sample on) */
+static bool s_demo;                /* nothing to join yet: the sample birds, and the status among them */
 
 /* Nothing heard yet: a Birdy with no detections at all. */
 static lv_obj_t *nothing_yet(const char *eyebrow, const char *title)
@@ -186,6 +192,10 @@ static lv_obj_t *build(screen_id_t id)
     case SCREEN_SETTINGS: {
         char wifi[64], birdy_line[192], firmware[64];
         birdy_describe(wifi, sizeof(wifi), birdy_line, sizeof(birdy_line));
+        if (s_demo) { /* nothing is being joined, so not "Joining the Wi-Fi" */
+            snprintf(wifi, sizeof(wifi), "No Wi-Fi set up yet");
+            snprintf(birdy_line, sizeof(birdy_line), "Birdy: put its address on the settings card");
+        }
         snprintf(firmware, sizeof(firmware), "Firmware %s", esp_app_get_description()->version);
         const birdy_settings_view_t v = {
             .volume = audio_volume(),
@@ -232,7 +242,7 @@ static void go(void *what)
                 s_message_seen();
             }
         }
-        screens_show(s_live ? SCREEN_JUST_HEARD : SCREEN_STATUS);
+        screens_show(s_live || s_demo ? SCREEN_JUST_HEARD : SCREEN_STATUS);
         return;
     }
     switch ((go_t)(intptr_t)what) {
@@ -250,7 +260,8 @@ static void go(void *what)
         }
         break;
     case GO_SETTINGS:
-        if (s_live && (s_current < SCREEN_DAY_COUNT || s_current == SCREEN_OUT_OF_REACH)) {
+        if ((s_live || s_demo) && (s_current < SCREEN_DAY_COUNT || s_current == SCREEN_OUT_OF_REACH ||
+                                   (s_demo && s_current == SCREEN_STATUS))) {
             s_settings_from = s_current;
             screens_show(SCREEN_SETTINGS);
         }
@@ -316,7 +327,8 @@ static void idle_tick(lv_timer_t *t)
         screens_show(s_settings_from);
         return;
     }
-    if (!s_live || s_current >= SCREEN_DAY_COUNT || s_dimming) {
+    const bool demo_status = s_demo && s_current == SCREEN_STATUS; /* in the demo's round */
+    if ((!s_live && !s_demo) || (s_current >= SCREEN_DAY_COUNT && !demo_status) || s_dimming) {
         return; /* a state, or a screen from the console: stay */
     }
     if (lv_display_get_inactive_time(NULL) < IDLE_AFTER_TOUCH_MS || lv_tick_elaps(s_shown_at) < IDLE_STEP_MS ||
@@ -393,6 +405,20 @@ static void audio_tick(lv_timer_t *t)
     }
 }
 
+/* The demo's mark goes along the bottom: lift what's there on the sample's screens to make room.
+ * Their column is the screen's first child, 480 square. Just heard and Today have room already. */
+static void make_room(lv_obj_t *scr, screen_id_t id)
+{
+    lv_obj_t *col = lv_obj_get_child(scr, 0);
+    if (id == SCREEN_FACT || id == SCREEN_FACT_BIRD) {
+        lv_obj_set_style_pad_bottom(col, 72, 0); /* the fact's body sits at the bottom */
+    } else if (id == SCREEN_TOP_FIVE) {
+        lv_obj_set_style_pad_row(col, 10, 0); /* centred: the rows a little closer, and up */
+        lv_obj_set_style_pad_top(col, 24, 0);
+        lv_obj_set_style_pad_bottom(col, 60, 0);
+    }
+}
+
 static void load(screen_id_t id)
 {
     const uint32_t t0 = esp_log_timestamp();
@@ -404,6 +430,11 @@ static void load(screen_id_t id)
         s_autoplay_pending = false;
     }
     lv_obj_t *scr = build(id);
+    if (s_demo && id < SCREEN_DAY_COUNT) { /* not the garden's own birds, and saying so */
+        make_room(scr, id);
+        lv_obj_t *mark = birdy_text(scr, BIRDY_TEXT_EYEBROW, birdy->ink_3, "SAMPLE BIRDS");
+        lv_obj_align(mark, LV_ALIGN_BOTTOM_MID, 0, -16);
+    }
     if (!s_drift_timer) {
         s_drift_timer = lv_timer_create(drift_tick, DRIFT_EVERY_MS, NULL);
     }
@@ -412,7 +443,7 @@ static void load(screen_id_t id)
         lv_obj_set_style_translate_x(child, DRIFT[s_drift][0], 0);
         lv_obj_set_style_translate_y(child, DRIFT[s_drift][1], 0);
     }
-    if (id != SCREEN_STATUS) { /* no swiping from "joining the Wi-Fi" into sample data */
+    if (id != SCREEN_STATUS || s_demo) { /* no swiping from "joining the Wi-Fi" into sample data */
         lv_obj_tree_walk(scr, bubble, NULL);
         lv_obj_add_event_cb(scr, on_touch, LV_EVENT_PRESSED, NULL);
         lv_obj_add_event_cb(scr, on_touch, LV_EVENT_GESTURE, NULL);
@@ -582,6 +613,17 @@ static bool in_swipe(screen_id_t id)
 
 void screens_step(int step)
 {
+    if (s_demo) { /* the sample's screens, then what to put on the card */
+        static const screen_id_t ROUND[] = {SCREEN_JUST_HEARD, SCREEN_TODAY,     SCREEN_TOP_FIVE,
+                                            SCREEN_FACT,       SCREEN_FACT_BIRD, SCREEN_STATUS};
+        const int n = sizeof(ROUND) / sizeof(ROUND[0]);
+        int i = 0;
+        while (i < n && ROUND[i] != s_current) {
+            i++;
+        }
+        screens_show(ROUND[((i < n ? i : 0) + step + n) % n]);
+        return;
+    }
     int at = s_current < SCREEN_DAY_COUNT ? s_current : 0;
     for (int i = 0; i < SCREEN_DAY_COUNT; i++) {
         at = (at + step + SCREEN_DAY_COUNT) % SCREEN_DAY_COUNT;
@@ -699,7 +741,15 @@ bool screens_playing(void)
 
 bool screens_recording_missing(const char *file)
 {
-    return file && s_missing_file[0] && !strcmp(file, s_missing_file);
+    /* The sample bird's recording isn't on the display: its play button is faded */
+    return file && (!s_live || (s_missing_file[0] && !strcmp(file, s_missing_file)));
+}
+
+void screens_start_demo(void)
+{
+    s_demo = true;
+    lv_timer_create(idle_tick, 1000, NULL);
+    screens_show(s_message[0] ? SCREEN_MESSAGE : SCREEN_STATUS);
 }
 
 const char *screens_play_tapped(void)
@@ -729,7 +779,7 @@ void screens_set_status(const char *eyebrow, const char *title, const char *deta
             changed = true;
         }
     }
-    if (changed && !s_live) {
+    if (changed && !s_live && !s_demo) {
         screens_show(SCREEN_STATUS);
     }
 }

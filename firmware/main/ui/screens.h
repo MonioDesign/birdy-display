@@ -73,8 +73,8 @@ void screens_step(int step);
 /* Birdy's data, to show from now on; the screen showing is rebuilt with it. `live` stays the
  * caller's, unchanged, until the next call. The first call leaves the status screen for Just heard. */
 void screens_set_live(const birdy_live_t *live);
-/* A message to show first when Birdy's data arrives (and when the screen wakes, until then), until
- * it's tapped; then `seen` is called and it's gone. NULL or "" for none. Call before the data. */
+/* A message to show first when Birdy's data arrives or the demo starts (and when the screen wakes),
+ * until it's tapped; then `seen` is called and it's gone. NULL or "" for none. Call before either. */
 void screens_set_message(const char *message, void (*seen)(void));
 /* The play button on Just heard: play the latest bird's recording, or stop it. What it did, as a
  * sentence for the console. Leaving Just heard stops it too. */
@@ -90,6 +90,10 @@ void screens_preview_message(const char *message);
 void screens_set_settings(bool autoplay, void (*save)(int volume, int brightness, bool autoplay));
 /* Before Birdy's data: show the status screen, saying this. Does nothing once there is data. */
 void screens_set_status(const char *eyebrow, const char *title, const char *detail);
+/* Nothing to join yet (no Wi-Fi on the card or saved): the message first, if there is one, then
+ * the sample birds, marked as a sample, with the status screen (set first) among them. Swipes and
+ * the idle rotation go through them all. Until the next restart. */
+void screens_start_demo(void);
 
 /* The night (night.c). Asleep: nothing lit, or the night screen with the time `now` and when it
  * wakes ("06:59"), and swipes and the idle rotation leave it alone. Awake: back to Just heard. */

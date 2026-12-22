@@ -52,7 +52,8 @@ It only **reads** from Birdy, and gently: today's numbers every 30 seconds, the 
 ## Setting it up
 
 1. Put the microSD card in the display and plug it in. A card without settings gets a file to
-   fill in, `birdy-display.json`, and the screen says so.
+   fill in, `birdy-display.json`, and the screen says so. Until it's set up, the display shows
+   sample birds, marked as a sample, with that screen coming round among them.
 2. Put the card in a computer and open `birdy-display.json` in a plain-text editor:
 
    ```json
@@ -65,8 +66,8 @@ It only **reads** from Birdy, and gently: today's numbers every 30 seconds, the 
 
    - **birdy** is the address you open Birdy at in a browser.
    - **bedtime** is when the screen goes dark each night (22:30 if it's left out).
-   - **message** is optional: a few words shown once, before the birds, the first time they
-     appear. Tapping it moves on, and it isn't shown again.
+   - **message** is optional: a few words shown once, before the birds (the sample ones, if the
+     display isn't set up yet). Tapping it moves on, and it isn't shown again.
 3. Put the card back in the display. It says how it's getting on (joining the Wi-Fi, finding
    Birdy) and what's wrong if something is: a mistake in the file, a Wi-Fi it can't find or a
    password it refuses, or a Birdy it can't reach. Fix the card and put it back, and it starts
