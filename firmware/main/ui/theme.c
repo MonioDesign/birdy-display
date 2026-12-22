@@ -172,6 +172,30 @@ static void icon_draw(lv_event_t *e)
 #define X(u) (a.x1 + (u) * s)
 #define Y(u) (a.y1 + (u) * s)
 
+    if (icon == BIRDY_ICON_MINUS || icon == BIRDY_ICON_PLUS) {
+        lv_draw_rect_dsc_t bar;
+        lv_draw_rect_dsc_init(&bar);
+        bar.bg_color = color;
+        bar.radius = LV_RADIUS_CIRCLE;
+        const lv_area_t h = {(int32_t)X(5), (int32_t)Y(10.75f), (int32_t)X(19) - 1, (int32_t)Y(13.25f) - 1};
+        lv_draw_rect(layer, &bar, &h);
+        if (icon == BIRDY_ICON_PLUS) {
+            const lv_area_t v = {(int32_t)X(10.75f), (int32_t)Y(5), (int32_t)X(13.25f) - 1, (int32_t)Y(19) - 1};
+            lv_draw_rect(layer, &bar, &v);
+        }
+        return;
+    }
+
+    if (icon == BIRDY_ICON_STOP) {
+        lv_draw_rect_dsc_t rect;
+        lv_draw_rect_dsc_init(&rect);
+        rect.bg_color = color;
+        rect.radius = (int32_t)(1.5f * s);
+        const lv_area_t sq = {(int32_t)X(7), (int32_t)Y(7), (int32_t)X(17) - 1, (int32_t)Y(17) - 1};
+        lv_draw_rect(layer, &rect, &sq);
+        return;
+    }
+
     if (icon == BIRDY_ICON_PLAY) {
         lv_draw_triangle_dsc_t tri;
         lv_draw_triangle_dsc_init(&tri);

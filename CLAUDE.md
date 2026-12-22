@@ -7,8 +7,9 @@ Waveshare ESP32-S3-Touch-AMOLED-2.16 and reads Birdy's API over the home Wi-Fi.
 **Where it is:** the firmware joins the Wi-Fi from a settings file on a microSD card, reads Birdy
 and shows the first version's screens in Birdy's look with its data and Wikipedia's photos: swipe
 between them, and the IMU turns them. It dims at dusk, sleeps from bedtime to the dawn chorus and
-moves its layout now and then for the AMOLED. Tested against Birdy's public release with made-up
-birds (`tools/fake_birdnet.py`). Not yet: playing recordings, the phone setup.
+moves its layout now and then for the AMOLED. It plays each bird's recording through its speaker,
+on a tap or, if chosen on its settings screen, as each bird is heard. Tested against Birdy's public
+release with made-up birds and recordings (`tools/fake_birdnet.py`). Not yet: the phone setup.
 Keep this file describing how things are: replace a section when what it says changes.
 
 ## Repository
@@ -21,7 +22,8 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/main/net.c` | Joins the home Wi-Fi and keeps trying; tells "not found" from "refused" |
 | `firmware/main/birdy.c` | Reads Birdy (`/api/today`, `/api/insights`, `/api/series/days`, `/api/images`), fetches the photos, hands it all to the screens |
 | `firmware/main/night.c` | The clock (Birdy's) and the night: dimmer from dusk, dark from bedtime to the dawn chorus |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message`, `wifi` |
+| `firmware/main/audio.c` | Plays a recording: fetches the MP3 from Birdy, decodes it (`esp_audio_codec`) and sends it to the ES8311 and the speaker |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message`, `wifi`, `play`, `volume` |
 | `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
 | `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
 | `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
@@ -34,7 +36,7 @@ Keep this file describing how things are: replace a section when what it says ch
 | `tools/gen_tokens.py` | Birdy's `tokens.css` → `birdy_tokens.[ch]` (both themes, radii, motion) |
 | `tools/gen_fonts.py` | `assets/fonts` → LVGL fonts for each type role |
 | `tools/device.py` | Log, screenshot and console commands over USB, from the Mac |
-| `tools/fake_birdnet.py` | A made-up BirdNET-Pi `birds.db` for testing against a real Birdy, with `--live` adding birds as they're "heard" |
+| `tools/fake_birdnet.py` | A made-up BirdNET-Pi `birds.db` for testing against a real Birdy, with `--live` adding birds as they're "heard" and `--audio` a made-up recording for each (ffmpeg) |
 | `assets/fonts/` | Birdy's Figtree and Source Serif 4 (variable woff2, OFL) |
 
 ## Ground rules
@@ -152,8 +154,8 @@ behind that are in `orientation.c`.
   Birdy's local time in `soFar.cutoff`, so the device runs its clock in UTC and takes the garden's
   offset from Birdy, to the quarter hour. No time zone to set, summer time follows Birdy, and no
   time server is needed. Until Birdy first answers there is no clock and no night.
-- **The night** (`night.c`): 70% by day; from dusk (sunset + 30 min) it fades
-  to 40%; at bedtime (`bedtime` on the card, 22:30 by default) it goes black, which on an AMOLED
+- **The night** (`night.c`): 70% by day (or as set on the settings screen); from dusk (sunset +
+  30 min) it fades to 40% (or the day's level, if that's lower); at bedtime (`bedtime` on the card, 22:30 by default) it goes black, which on an AMOLED
   is pixels off, until the dawn chorus: Birdy's `chorus`, sunrise plus the last week's usual start
   against it (06:30 until Birdy says). Not at dusk itself: in winter that's 16:30, the whole
   evening. Touched in the dark, the night screen comes up at 25% for 30 s; nothing swipes or
@@ -162,13 +164,22 @@ behind that are in `orientation.c`.
 - **Burn-in care:** besides the night and the idle rotation, every 5 minutes the whole layout moves
   to the next of nine offsets within 4 px (a third of a millimetre), translating each screen's
   children, so no edge stays on the same pixels.
-- **Memory:** internal RAM is the tight one (about 30 KB free): the display's draw buffers take
-  77 KB of it. The Birdy task's stack, TLS and lwIP are in PSRAM, and Wi-Fi has 8 receive buffers
-  rather than 16 (`sdkconfig.defaults`). Check with the console's `birdy` before adding anything big.
+- **Memory:** internal RAM is the tight one (about 22 KB free, the largest block about 13 KB): the
+  display's draw buffers take 77 KB of it. The Birdy and audio tasks' stacks, TLS and lwIP are in
+  PSRAM, and Wi-Fi has 8 receive buffers rather than 16 (`sdkconfig.defaults`). Check with the
+  console's `birdy` before adding anything big.
+- **Recordings** (`audio.c`): `latest.fileName` from `/api/today` is fetched whole from
+  `/api/audio/<fileName>` (BirdNET's MP3s, about 100 KB for 6 s; up to 2 MB) into PSRAM, decoded
+  and played at the file's own rate, stereo mixed down to the one speaker, faded in and out over a
+  few milliseconds so it doesn't click. Only the MP3 decoder is built in (the rest are off in
+  `sdkconfig.defaults`), and the speaker (I2S, ES8311, amplifier) and decoder are set up for each
+  recording and freed after it: they'd otherwise keep 11 KB of internal RAM. Playing costs about
+  5 KB of it while it lasts. A recording Birdy doesn't have yet (a 404) leaves the play button faded.
 - **Screens for the first version** (chosen from HTML mockups at 480 × 480; all built, from sample data):
   - **Just heard:** the photo across the top half with "First this week" (Birdy's `notable`) and the
     status chip on it, a play button on its lower edge, then the name (smaller when it's long), time
-    and minutes ago. Tapping play will play the recording through the speaker (not yet).
+    and minutes ago. Tapping play plays the bird's recording (a stop square while it plays; tap to
+    stop). Swiping away or bedtime stops it; a new bird arriving while it plays waits for the end.
   - **Today:** the finding first ("Busier than usual", with Birdy's 15% band), detections and species
     against a usual day by now, and the hours as a strip on the `seq` ramp (hours to come outlined).
   - **Top five so far:** each bird's count as a bar, with a tick at its usual by now.
@@ -179,6 +190,15 @@ behind that are in `orientation.c`.
   - **Setup:** a QR code that joins the display's own "Birdy Display" Wi-Fi.
   - **Night:** the screen sleeps from bedtime and wakes for the dawn chorus (see "The night").
     Touched, it shows a dim clock, the day's totals against usual and when it wakes.
+  - **Settings:** press and hold any day screen for a second. Volume and the daytime brightness in
+    steps of ten (each volume step plays the latest bird at the new level), "Play new birds"
+    (off at first), and lines on the Wi-Fi, Birdy's address and when it was last reached, and the
+    firmware version, for when something isn't working. Done, or 30 s untouched, goes back. Kept in
+    NVS (`settings` namespace: `volume`, `brightness`, `autoplay`), not on the card, so it's set on
+    the display and lasts through restarts. Bedtime stays card-only so it can't be set in two places.
+  - **Play new birds** (autoplay): each new recording plays as it arrives, on Just heard; on another
+    day screen only after a minute untouched, moving to Just heard to play it. Not the bird already
+    there when the data first comes, not asleep, not when Birdy can't be reached.
   - **A message** (the card's `message`): the first time the birds appear, before Just heard, in
     Birdy's serif when it's short (Section, then Takeaway) and its body text when it's long, with
     "Tap to see what Birdy has heard". Any touch moves on, and it isn't shown again: NVS
@@ -255,6 +275,8 @@ tools/.venv/bin/python tools/device.py run "rotate 270"      # or 0, 90, 180, au
 tools/.venv/bin/python tools/device.py accel                 # the IMU and the rotation it asks for
 tools/.venv/bin/python tools/device.py run "birdy"           # uptime, last restart, Wi-Fi, Birdy, memory, night
 tools/.venv/bin/python tools/device.py run "night 23:10"     # pretend it's 23:10; "night off" for the real time
+tools/.venv/bin/python tools/device.py run "play"            # play (or stop) the latest bird's recording
+tools/.venv/bin/python tools/device.py run "volume 50"       # 0 to 100, until the next restart (the settings screen keeps it)
 tools/.venv/bin/python tools/device.py run 'message "Hello"' # try a message's wording (not kept)
 tools/.venv/bin/python tools/device.py wifi                  # join another Wi-Fi without the card
 tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log
@@ -271,10 +293,13 @@ a made-up one is enough. Clone Birdy's public repo, `npm ci` in `backend/` and `
 `birdnet.dbPath` at the made-up database:
 ```bash
 python3 tools/fake_birdnet.py --db path/to/birds.db --days 56          # fill it, up to now
-python3 tools/fake_birdnet.py --db path/to/birds.db --live             # keep adding birds
+python3 tools/fake_birdnet.py --db path/to/birds.db --live --audio path/to/By_Date   # keep adding birds, with recordings
 cd path/to/birdy-pi/backend && BIRDY_DATA_DIR=path/to/data HOST=0.0.0.0 PORT=3001 node server.js
 ```
 `HOST=0.0.0.0` lets the display reach it; the card's `birdy` is then this computer's address.
+`--audio` needs ffmpeg and writes where BirdNET-Pi keeps recordings (`By_Date/<date>/<Species>/`):
+point the config's `birdnet.audioBase` at the same folder. The songs are made-up chirps, a pitch of
+their own for each species.
 
 Before giving a display to someone, wipe everything it has saved (the Wi-Fi password, Birdy's
 address, core dumps, which may hold RAM) and put the firmware back:

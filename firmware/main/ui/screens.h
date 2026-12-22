@@ -8,7 +8,28 @@
 
 /* Just heard. With `unreachable_since` ("10:12"), the last bird heard, and a note that Birdy
  * hasn't answered since then. */
+/* The settings screen's levels and lines. */
+typedef enum {
+    SETTING_VOLUME,
+    SETTING_BRIGHTNESS,
+    SETTING_AUTOPLAY,
+} setting_t;
+typedef struct {
+    int volume, brightness; /* percent */
+    bool autoplay;          /* play each new bird's recording as it's heard */
+    const char *wifi, *birdy, *firmware; /* how it's connected, for when something isn't working */
+} birdy_settings_view_t;
+lv_obj_t *screen_settings_create(const birdy_settings_view_t *v);
+/* From the settings screen: a level up (+1) or down (-1) a step, applied now; the new level. */
+int screens_setting_step(setting_t which, int dir);
+void screens_setting_autoplay(bool on);
+/* Its Done: back to the screen it was opened from. */
+void screens_settings_done(void);
+
 lv_obj_t *screen_just_heard_create(const birdy_latest_t *latest, const char *unreachable_since);
+/* Its play button as stop (a recording loading or playing) or play, faded when the recording
+ * couldn't be had (`missing`): a tap tries again. */
+void screen_just_heard_set_playing(lv_obj_t *scr, bool playing, bool missing);
 lv_obj_t *screen_today_create(const birdy_today_t *today);
 lv_obj_t *screen_top_five_create(const birdy_top_t *top, int n);
 lv_obj_t *screen_fact_create(const birdy_fact_t *fact);
@@ -33,6 +54,7 @@ typedef enum {
     SCREEN_NIGHT,
     SCREEN_DARK,   /* asleep: nothing lit (screens_sleep) */
     SCREEN_MESSAGE, /* the card's message, the first time the birds appear (screens_set_message) */
+    SCREEN_SETTINGS, /* press and hold a day screen: volume, brightness, autoplay */
     SCREEN_STATUS, /* what the display is doing, before Birdy's data (screens_set_status) */
     SCREEN_COUNT,
 } screen_id_t;
@@ -54,8 +76,18 @@ void screens_set_live(const birdy_live_t *live);
 /* A message to show first when Birdy's data arrives (and when the screen wakes, until then), until
  * it's tapped; then `seen` is called and it's gone. NULL or "" for none. Call before the data. */
 void screens_set_message(const char *message, void (*seen)(void));
+/* The play button on Just heard: play the latest bird's recording, or stop it. What it did, as a
+ * sentence for the console. Leaving Just heard stops it too. */
+const char *screens_play_tapped(void);
+bool screens_playing(void);
+/* Whether `file` is the recording that last couldn't be played. */
+bool screens_recording_missing(const char *file);
 /* For the console: show `message` on the message screen to try its wording; never kept. */
 void screens_preview_message(const char *message);
+/* The settings kept on the display (not the card): whether new birds play as they're heard, and
+ * `save`, called in LVGL's task when the settings screen is left with something changed. Volume
+ * and brightness live in audio.c and night.c. */
+void screens_set_settings(bool autoplay, void (*save)(int volume, int brightness, bool autoplay));
 /* Before Birdy's data: show the status screen, saying this. Does nothing once there is data. */
 void screens_set_status(const char *eyebrow, const char *title, const char *detail);
 

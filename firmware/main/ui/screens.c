@@ -27,7 +27,11 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "audio.h"
+#include "birdy.h"
 #include "display.h"
+#include "esp_app_desc.h"
+#include "night.h"
 #include "esp_log.h"
 #include "live.h"
 #include "sample.h"
@@ -49,6 +53,7 @@ static const char *NAMES[SCREEN_COUNT] = {
     [SCREEN_NIGHT] = "night",
     [SCREEN_DARK] = "dark",
     [SCREEN_MESSAGE] = "message",
+    [SCREEN_SETTINGS] = "settings",
     [SCREEN_STATUS] = "status",
 };
 
@@ -60,6 +65,7 @@ static int32_t s_dim = 255;                        /* where the dip has got to *
 
 #define IDLE_STEP_MS 30000        /* left alone, a new screen this often */
 #define IDLE_AFTER_TOUCH_MS 60000 /* ...starting this long after the last touch */
+#define SETTINGS_IDLE_MS 30000    /* the settings screen, left alone, closes itself */
 
 static const birdy_live_t *s_live; /* Birdy's data, or NULL before the first */
 static int s_fact;                 /* which of the facts the fact screen shows */
@@ -81,6 +87,17 @@ static const int8_t DRIFT[][2] = {{0, 0}, {4, 0}, {4, 4}, {0, 4}, {-4, 4}, {-4, 
 #define DRIFTS (int)(sizeof(DRIFT) / sizeof(DRIFT[0]))
 static int s_drift;
 static lv_timer_t *s_drift_timer;
+static lv_timer_t *s_audio_timer;
+static bool s_audio_busy;          /* what the play button last showed: playing (or loading) */
+static bool s_reload_pending;      /* Birdy's data changed while a recording played: rebuild after */
+static char s_playing_file[128];   /* the recording last asked for */
+static char s_missing_file[128];   /* the recording that last couldn't be had, or "" */
+static char s_heard_file[128];     /* the latest bird's recording, to tell a new bird by */
+static bool s_autoplay;            /* play each new bird as it's heard (the settings screen) */
+static bool s_autoplay_pending;    /* a new bird to play once the one playing has finished */
+static void (*s_save)(int volume, int brightness, bool autoplay);
+static bool s_settings_dirty;      /* changed on the settings screen, not saved yet */
+static screen_id_t s_settings_from = SCREEN_JUST_HEARD; /* where the settings screen goes back to */
 
 /* Nothing heard yet: a Birdy with no detections at all. */
 static lv_obj_t *nothing_yet(const char *eyebrow, const char *title)
@@ -165,6 +182,20 @@ static lv_obj_t *build(screen_id_t id)
                                      : s_message[0] ? s_message
                                                   : "A message from whoever gave you this display goes here, "
                                                     "written on its settings card. It shows once, until it's tapped.");
+    case SCREEN_SETTINGS: {
+        char wifi[64], birdy_line[192], firmware[64];
+        birdy_describe(wifi, sizeof(wifi), birdy_line, sizeof(birdy_line));
+        snprintf(firmware, sizeof(firmware), "Firmware %s", esp_app_get_description()->version);
+        const birdy_settings_view_t v = {
+            .volume = audio_volume(),
+            .brightness = night_day_brightness(),
+            .autoplay = s_autoplay,
+            .wifi = wifi,
+            .birdy = birdy_line,
+            .firmware = firmware,
+        };
+        return screen_settings_create(&v);
+    }
     case SCREEN_DARK: {
         /* Black, not the page colour: an AMOLED's black pixels are off */
         lv_obj_t *dark = birdy_screen_create();
@@ -181,6 +212,8 @@ typedef enum {
     GO_PREV,
     GO_FACT_NEXT, /* on the fact screen: the next fact */
     GO_FACT_PREV,
+    GO_SETTINGS,  /* press and hold */
+    GO_BACK,      /* the settings screen's Done */
 } go_t;
 
 static void go(void *what)
@@ -213,6 +246,17 @@ static void go(void *what)
         if (s_current == SCREEN_FACT && s_live && s_live->fact_n > 1) {
             s_fact += (go_t)(intptr_t)what == GO_FACT_NEXT ? 1 : -1;
             screens_show(SCREEN_FACT);
+        }
+        break;
+    case GO_SETTINGS:
+        if (s_live && (s_current < SCREEN_DAY_COUNT || s_current == SCREEN_OUT_OF_REACH)) {
+            s_settings_from = s_current;
+            screens_show(SCREEN_SETTINGS);
+        }
+        break;
+    case GO_BACK:
+        if (s_current == SCREEN_SETTINGS) {
+            screens_show(s_settings_from);
         }
         break;
     }
@@ -248,6 +292,9 @@ static void on_touch(lv_event_t *e)
             later(GO_FACT_NEXT);
         }
         break;
+    case LV_EVENT_LONG_PRESSED:
+        later(GO_SETTINGS);
+        break;
     default:
         break;
     }
@@ -263,10 +310,16 @@ static lv_obj_tree_walk_res_t bubble(lv_obj_t *obj, void *user_data)
 /* Left alone, move on now and then. Runs in LVGL's timer, so it may change the screen itself. */
 static void idle_tick(lv_timer_t *t)
 {
+    if (s_current == SCREEN_SETTINGS && lv_display_get_inactive_time(NULL) >= SETTINGS_IDLE_MS &&
+        lv_tick_elaps(s_shown_at) >= SETTINGS_IDLE_MS) {
+        screens_show(s_settings_from);
+        return;
+    }
     if (!s_live || s_current >= SCREEN_DAY_COUNT || s_dimming) {
         return; /* a state, or a screen from the console: stay */
     }
-    if (lv_display_get_inactive_time(NULL) < IDLE_AFTER_TOUCH_MS || lv_tick_elaps(s_shown_at) < IDLE_STEP_MS) {
+    if (lv_display_get_inactive_time(NULL) < IDLE_AFTER_TOUCH_MS || lv_tick_elaps(s_shown_at) < IDLE_STEP_MS ||
+        audio_state() != AUDIO_IDLE) {
         return;
     }
     screens_step(1);
@@ -284,14 +337,71 @@ static void load(screen_id_t id);
 static void drift_tick(lv_timer_t *t)
 {
     s_drift = (s_drift + 1) % DRIFTS;
-    if (!s_dimming && s_current != SCREEN_DARK) {
+    if (s_current == SCREEN_JUST_HEARD && audio_state() != AUDIO_IDLE) {
+        s_reload_pending = true; /* not while its recording plays: after */
+    } else if (!s_dimming && s_current != SCREEN_DARK) {
         load(s_current); /* the same screen, a few pixels over: a cut */
+    }
+}
+
+/* The latest bird's recording, whatever's showing (the settings screen plays it to try a volume). */
+static bool play_latest(void)
+{
+    const birdy_latest_t *l = s_live ? s_live->latest : NULL;
+    char url[512];
+    if (!l || !birdy_recording_url(l->file_name, url, sizeof(url))) {
+        return false;
+    }
+    snprintf(s_playing_file, sizeof(s_playing_file), "%s", l->file_name);
+    audio_play(url);
+    ESP_LOGI(TAG, "Playing the %s", l->common_name ? l->common_name : "bird");
+    return true;
+}
+
+static void save_settings(void *unused)
+{
+    if (s_save) {
+        s_save(audio_volume(), night_day_brightness(), s_autoplay);
+    }
+}
+
+/* The play button follows the player: stop while a recording loads or plays, play when it's done.
+ * Then whatever waited for it (Birdy's new data, the layout's drift) is shown. */
+static void audio_tick(lv_timer_t *t)
+{
+    const bool busy = audio_state() != AUDIO_IDLE;
+    if (busy == s_audio_busy) {
+        return;
+    }
+    s_audio_busy = busy;
+    if (!busy) {
+        snprintf(s_missing_file, sizeof(s_missing_file), "%s", audio_failed() ? s_playing_file : "");
+    }
+    if (s_current != SCREEN_JUST_HEARD || s_dimming) {
+        return;
+    }
+    if (!busy && s_reload_pending) {
+        s_reload_pending = false;
+        load(SCREEN_JUST_HEARD);
+        if (s_autoplay_pending) { /* the bird that arrived while the last one played */
+            s_autoplay_pending = false;
+            play_latest();
+        }
+    } else {
+        screen_just_heard_set_playing(lv_screen_active(), busy, s_missing_file[0] != '\0');
     }
 }
 
 static void load(screen_id_t id)
 {
     const uint32_t t0 = esp_log_timestamp();
+    if (!s_audio_timer) {
+        s_audio_timer = lv_timer_create(audio_tick, 100, NULL);
+    }
+    if (id != SCREEN_JUST_HEARD) {
+        s_reload_pending = false;
+        s_autoplay_pending = false;
+    }
     lv_obj_t *scr = build(id);
     if (!s_drift_timer) {
         s_drift_timer = lv_timer_create(drift_tick, DRIFT_EVERY_MS, NULL);
@@ -306,6 +416,7 @@ static void load(screen_id_t id)
         lv_obj_add_event_cb(scr, on_touch, LV_EVENT_PRESSED, NULL);
         lv_obj_add_event_cb(scr, on_touch, LV_EVENT_GESTURE, NULL);
         lv_obj_add_event_cb(scr, on_touch, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_event_cb(scr, on_touch, LV_EVENT_LONG_PRESSED, NULL);
     }
     lv_screen_load_anim(scr, LV_SCREEN_LOAD_ANIM_NONE, 0, 0, true);
     ESP_LOGI(TAG, "%s (built in %lu ms)", NAMES[id], (unsigned long)(esp_log_timestamp() - t0));
@@ -337,6 +448,13 @@ void screens_show(screen_id_t id)
 {
     if (id >= SCREEN_COUNT) {
         return;
+    }
+    if (id != SCREEN_JUST_HEARD && id != SCREEN_SETTINGS) {
+        audio_stop(); /* swiped away, or bedtime: the recording goes with the bird */
+    }
+    if (s_current == SCREEN_SETTINGS && id != SCREEN_SETTINGS && s_settings_dirty) {
+        s_settings_dirty = false;
+        lv_async_call(save_settings, NULL); /* flash, so from LVGL's task, whoever closed it */
     }
     s_current = id;
     s_shown_at = lv_tick_get();
@@ -485,23 +603,109 @@ static bool notable_news(const birdy_live_t *live)
     return !first && s_current < SCREEN_DAY_COUNT && lv_display_get_inactive_time(NULL) >= IDLE_AFTER_TOUCH_MS;
 }
 
+/* A bird with a recording not seen before: not the one already there when the data first came. */
+static bool new_recording(const birdy_live_t *live)
+{
+    const char *file = live->latest ? live->latest->file_name : NULL;
+    if (!file || !strcmp(file, s_heard_file)) {
+        return false;
+    }
+    const bool first = !s_heard_file[0];
+    snprintf(s_heard_file, sizeof(s_heard_file), "%s", file);
+    return !first;
+}
+
 void screens_set_live(const birdy_live_t *live)
 {
     const bool first = !s_live;
     s_live = live;
     const bool news = notable_news(live);
+    /* Autoplay: on Just heard, every new bird; elsewhere only when nobody's using the screen, and
+     * then it moves to Just heard to play it. Never asleep, nor when Birdy can't be reached. */
+    const bool heard = new_recording(live) && s_autoplay && !first && !s_asleep && !live->unreachable_since;
+    const bool idle = lv_display_get_inactive_time(NULL) >= IDLE_AFTER_TOUCH_MS;
+    const bool fetch = heard && s_current < SCREEN_DAY_COUNT && s_current != SCREEN_JUST_HEARD && idle;
     if (first) {
         ESP_LOGI(TAG, "Birdy's data has arrived");
         lv_timer_create(idle_tick, 1000, NULL);
         screens_show(first_screen());
-    } else if (news && s_current != SCREEN_JUST_HEARD) {
-        ESP_LOGI(TAG, "A notable bird: %s", s_notable);
+    } else if ((news || fetch) && s_current != SCREEN_JUST_HEARD) {
+        if (news) {
+            ESP_LOGI(TAG, "A notable bird: %s", s_notable);
+        }
         screens_show(SCREEN_JUST_HEARD);
+        if (heard) {
+            play_latest();
+        }
     } else if (s_current < SCREEN_DAY_COUNT || s_current == SCREEN_OUT_OF_REACH) {
-        if (!s_dimming) {
+        if (s_current == SCREEN_JUST_HEARD && audio_state() != AUDIO_IDLE) {
+            s_reload_pending = true; /* not a new bird under the one being played: after it */
+            s_autoplay_pending = s_autoplay_pending || heard;
+        } else if (!s_dimming) {
             load(s_current); /* the same screen, up to date: a cut, even when changes dip */
+            if (heard && s_current == SCREEN_JUST_HEARD) {
+                play_latest();
+            }
         }
     }
+}
+
+void screens_set_settings(bool autoplay, void (*save)(int volume, int brightness, bool autoplay))
+{
+    s_autoplay = autoplay;
+    s_save = save;
+}
+
+int screens_setting_step(setting_t which, int dir)
+{
+    s_settings_dirty = true;
+    if (which == SETTING_VOLUME) {
+        const int v = LV_CLAMP(0, (audio_volume() + 5) / 10 * 10 + dir * 10, 100);
+        audio_set_volume(v);
+        if (audio_state() == AUDIO_IDLE) {
+            play_latest(); /* to hear it at the new level; one playing just changes level */
+        }
+        return v;
+    }
+    const int b = LV_CLAMP(20, (night_day_brightness() + 5) / 10 * 10 + dir * 10, 100);
+    night_set_day_brightness(b);
+    return b;
+}
+
+void screens_setting_autoplay(bool on)
+{
+    s_settings_dirty = true;
+    s_autoplay = on;
+}
+
+void screens_settings_done(void)
+{
+    later(GO_BACK);
+}
+
+bool screens_playing(void)
+{
+    return audio_state() != AUDIO_IDLE;
+}
+
+bool screens_recording_missing(const char *file)
+{
+    return file && s_missing_file[0] && !strcmp(file, s_missing_file);
+}
+
+const char *screens_play_tapped(void)
+{
+    if (audio_state() != AUDIO_IDLE) {
+        audio_stop();
+        return "Stopped";
+    }
+    if (s_current != SCREEN_JUST_HEARD || !play_latest()) {
+        return "No recording to play";
+    }
+    static char said[96];
+    snprintf(said, sizeof(said), "Playing the %s",
+             s_live->latest->common_name ? s_live->latest->common_name : "bird");
+    return said;
 }
 
 void screens_set_status(const char *eyebrow, const char *title, const char *detail)

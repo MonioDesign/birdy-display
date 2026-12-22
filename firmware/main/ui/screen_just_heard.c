@@ -9,17 +9,41 @@
 #define PHOTO_H_STALE 216  /* shorter, to make room for the note */
 #define PLAY 72
 
-static lv_obj_t *play_button(lv_obj_t *parent)
+static void on_play(lv_event_t *e)
+{
+    screens_play_tapped(); /* starts or stops it; the icon follows from screens.c's timer */
+}
+
+static void play_icon(lv_obj_t *btn, bool playing, bool missing)
+{
+    lv_obj_set_style_opa(btn, missing && !playing ? LV_OPA_40 : LV_OPA_COVER, 0);
+    lv_obj_clean(btn);
+    /* The triangle sits right of centre by eye; the square is centred */
+    lv_obj_t *icon = birdy_icon(btn, playing ? BIRDY_ICON_STOP : BIRDY_ICON_PLAY, 34, birdy->on_accent);
+    lv_obj_center(icon);
+    lv_obj_set_clickable(icon, false); /* the button takes the tap, whichever icon it has */
+}
+
+static lv_obj_t *play_button(lv_obj_t *parent, const char *file)
 {
     lv_obj_t *btn = lv_obj_create(parent);
     lv_obj_remove_style_all(btn);
     lv_obj_set_size(btn, PLAY, PLAY);
+    lv_obj_set_ext_click_area(btn, 14); /* a fingertip is bigger than the circle's edge */
     lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(btn, birdy->accent, 0);
     lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-    lv_obj_t *icon = birdy_icon(btn, BIRDY_ICON_PLAY, 34, birdy->on_accent);
-    lv_obj_center(icon);
+    lv_obj_add_event_cb(btn, on_play, LV_EVENT_CLICKED, NULL);
+    play_icon(btn, screens_playing(), screens_recording_missing(file));
     return btn;
+}
+
+void screen_just_heard_set_playing(lv_obj_t *scr, bool playing, bool missing)
+{
+    lv_obj_t *btn = scr ? lv_obj_get_user_data(scr) : NULL;
+    if (btn) {
+        play_icon(btn, playing, missing);
+    }
 }
 
 static lv_obj_t *offline_note(lv_obj_t *parent, const char *since)
@@ -99,8 +123,12 @@ lv_obj_t *screen_just_heard_create(const birdy_latest_t *latest, const char *unr
         lv_obj_set_style_margin_top(note, 12, 0);
     }
 
-    /* Play, on the photo's lower edge. It plays nothing yet: the recording comes with Birdy's data. */
-    lv_obj_t *play = play_button(scr);
-    lv_obj_set_pos(play, 480 - 32 - PLAY, photo_h - PLAY / 2);
+    /* Play, on the photo's lower edge: BirdNET's recording of this bird. Not without one, nor while
+     * Birdy can't be reached. */
+    if (latest->file_name && !unreachable_since) {
+        lv_obj_t *play = play_button(scr, latest->file_name);
+        lv_obj_set_pos(play, 480 - 32 - PLAY, photo_h - PLAY / 2);
+        lv_obj_set_user_data(scr, play);
+    }
     return scr;
 }

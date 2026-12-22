@@ -263,6 +263,31 @@ static settings_card_t read_card(void)
     return result;
 }
 
+int settings_get_level(const char *key, int fallback)
+{
+    nvs_handle_t h;
+    int32_t v = fallback;
+    if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_i32(h, key, &v);
+        nvs_close(h);
+    }
+    return (int)v;
+}
+
+void settings_set_level(const char *key, int value)
+{
+    nvs_handle_t h;
+    int32_t was = 0;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    if (nvs_get_i32(h, key, &was) != ESP_OK || was != value) {
+        nvs_set_i32(h, key, value);
+        nvs_commit(h);
+    }
+    nvs_close(h);
+}
+
 const char *settings_set_wifi(const char *name, const char *password)
 {
     const size_t n = strlen(name), p = strlen(password);

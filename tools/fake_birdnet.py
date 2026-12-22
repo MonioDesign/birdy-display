@@ -8,17 +8,24 @@ warblers and swifts, an owl at night, and busy and quiet days. Then, with --live
 birds as they are "heard", so Birdy's Just heard and Today move like the real thing.
 
 The history is the same each time for the same dates (seeded by date); live birds are random.
-Standard library only.
+With --audio, each live bird also gets a recording where BirdNET-Pi keeps them
+(DIR/YYYY-MM-DD/Species_Name/file.mp3, Birdy's `birdnet.audioBase`): six seconds of made-up song
+at 48 kHz, a pitch of its own for each species. Standard library only, plus ffmpeg for --audio.
 
     python3 tools/fake_birdnet.py --db ~/Work/birdy-test/birdnet/birds.db --days 420
     python3 tools/fake_birdnet.py --db ~/Work/birdy-test/birdnet/birds.db --live
+    python3 tools/fake_birdnet.py --db ~/Work/birdy-test/birdnet/birds.db --live --audio ~/Work/birdy-test/birdnet/By_Date
 """
 
 import argparse
 import math
+import os
 import random
+import re
 import sqlite3
+import subprocess
 import time
+import zlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -235,9 +242,32 @@ def backfill(db, days, now):
     return total
 
 
-def live(db, interval):
+def record(audio, r):
+    """A made-up recording for detection row `r`: phrases of falling chirps at the species' own pitch,
+    over a little noise, as BirdNET-Pi's clips have the garden behind the bird."""
+    date, com, file_name = r[0], r[3], r[11]
+    species = re.match(r"^(.+?)-\d+-\d{4}-\d{2}-\d{2}-birdnet-", file_name).group(1)  # as Birdy reads it
+    path = os.path.join(audio, date, species, file_name)
+    if os.path.exists(path):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    h = zlib.crc32(com.encode())
+    f0, note, gap = 2200 + h % 2800, 0.08 + (h >> 12) % 8 / 100, 0.05 + (h >> 16) % 6 / 100
+    period, phrase = note + gap, 0.9 + (h >> 20) % 10 / 10
+    u = f"mod(mod(t,{phrase + 0.8}),{period})"
+    song = (f"0.35*sin(2*PI*({f0}*{u}-{f0 * 3}*{u}*{u}))*lt({u},{note})*sin(PI*{u}/{note})"
+            f"*lt(mod(t,{phrase + 0.8}),{phrase})*gt(t,0.5)*lt(t,5.5)")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", f"aevalsrc=exprs='{song}+0.01*(random(0)*2-1)':s=48000:d=6",
+                    "-ac", "2", "-b:a", "128k", path], check=True)
+
+
+def live(db, interval, audio=None):
     """Add the birds heard since the last one, then keep going every `interval` seconds."""
     rng = random.Random()
+    if audio:  # the last few birds before now get recordings too, so there's one to play at once
+        for r in db.execute("SELECT * FROM detections ORDER BY Date DESC, Time DESC LIMIT 5").fetchall():
+            record(audio, r)
     last = db.execute("SELECT Date, Time FROM detections ORDER BY Date DESC, Time DESC LIMIT 1").fetchone()
     since = datetime.fromisoformat(f"{last[0]}T{last[1]}").replace(tzinfo=ZONE) if last else datetime.now(ZONE)
     print(f"Live from {since:%Y-%m-%d %H:%M:%S}; Ctrl-C stops", flush=True)
@@ -260,6 +290,8 @@ def live(db, interval):
             db.commit()
             for r in rows:
                 print(f"{r[0]} {r[1]}  {r[3]}", flush=True)
+                if audio:
+                    record(audio, r)
         since = now
         time.sleep(interval)
 
@@ -270,6 +302,7 @@ def main():
     ap.add_argument("--days", type=int, help="write a fresh database with this many days of history, up to now")
     ap.add_argument("--live", action="store_true", help="keep adding birds as they are heard")
     ap.add_argument("--interval", type=float, default=30, help="seconds between live additions (default 30)")
+    ap.add_argument("--audio", metavar="DIR", help="with --live: write each bird's recording under DIR (needs ffmpeg)")
     args = ap.parse_args()
     if not args.days and not args.live:
         ap.error("give --days, --live or both")
@@ -279,7 +312,7 @@ def main():
         print(f"Wrote {n} detections over {args.days + 1} days to {args.db}", flush=True)
     if args.live:
         try:
-            live(db, args.interval)
+            live(db, args.interval, os.path.expanduser(args.audio) if args.audio else None)
         except KeyboardInterrupt:
             pass
 

@@ -222,6 +222,29 @@ static int http_get(const char *url, body_t *b, size_t max, int timeout_ms)
     return status;
 }
 
+int birdy_get(const char *url, char **buf, size_t *len, size_t max, int timeout_ms)
+{
+    body_t b;
+    const int status = http_get(url, &b, max, timeout_ms);
+    *buf = b.buf;
+    *len = b.len;
+    return status;
+}
+
+bool birdy_recording_url(const char *file, char *out, size_t len)
+{
+    if (!s_at[0] || !file || !file[0]) {
+        return false;
+    }
+    /* "Great_Tit-86-2026-12-21-birdnet-15:21:05.mp3", percent-encoded but for what's always safe */
+    size_t n = (size_t)snprintf(out, len, "%s/api/audio/", s_at);
+    for (const unsigned char *c = (const unsigned char *)file; *c && n + 4 < len; c++) {
+        n += (size_t)(isalnum(*c) || strchr("-_.~", *c) ? snprintf(out + n, len - n, "%c", *c)
+                                                        : snprintf(out + n, len - n, "%%%02X", *c));
+    }
+    return n + 4 < len;
+}
+
 /* ---- What Birdy said, kept as the screens' model ---- */
 
 typedef struct {
@@ -322,6 +345,7 @@ static today_t *parse_today(const char *json, const today_t *prev)
             .minutes_ago = num(latest, "minutesAgo"),
             .status = keep(p, str(latest, "status")),
             .notable = keep(p, str(latest, "notable")),
+            .file_name = keep(p, str(latest, "fileName")),
         };
         t->latest_sci = keep(p, str(latest, "scientificName"));
         t->has_latest = true;
@@ -332,6 +356,7 @@ static today_t *parse_today(const char *json, const today_t *prev)
             .time = keep(p, prev->latest.time),
             .minutes_ago = -1,
             .status = keep(p, prev->latest.status),
+            .file_name = keep(p, prev->latest.file_name),
         };
         t->latest_sci = keep(p, prev->latest_sci);
         t->has_latest = true;
@@ -907,6 +932,23 @@ void birdy_remember(void)
         nvs_set_str(h, "addr", addr);
         nvs_commit(h);
         nvs_close(h);
+    }
+}
+
+void birdy_describe(char *wifi, size_t wifi_len, char *birdy, size_t birdy_len)
+{
+    static const char *NET[] = {"Joining the Wi-Fi", "Wi-Fi connected", "Wi-Fi not found", "Wi-Fi refused the password"};
+    snprintf(wifi, wifi_len, "%s%s%s", NET[net_state()], net_state() == NET_CONNECTED ? ", " : "",
+             net_state() == NET_CONNECTED ? net_address() : "");
+    const char *base = s_base[0] ? s_base : "(not set)";
+    const char *scheme = strstr(base, "://");
+    base = scheme ? scheme + 3 : base; /* "birdnetpi.local:3001": shorter, and no break after "http:" */
+    if (s_last_ok_ms < 0) {
+        snprintf(birdy, birdy_len, "Birdy at %s, not reached yet", base);
+    } else {
+        const long long s = (now_ms() - s_last_ok_ms) / 1000;
+        snprintf(birdy, birdy_len, "Birdy at %s, reached %lld %s ago", base, s < 120 ? s : s / 60,
+                 s < 120 ? "s" : "min");
     }
 }
 

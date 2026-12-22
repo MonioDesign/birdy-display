@@ -60,6 +60,9 @@ void birdy_chip_set_colors(lv_obj_t *chip, lv_color_t bg, lv_opa_t bg_opa, lv_co
 /* Small drawn icons, `size` pixels square. */
 typedef enum {
     BIRDY_ICON_PLAY,     /* a triangle pointing right */
+    BIRDY_ICON_STOP,     /* a square with softened corners */
+    BIRDY_ICON_MINUS,    /* a bar */
+    BIRDY_ICON_PLUS,     /* two bars, crossed */
     BIRDY_ICON_OFFLINE,  /* Wi-Fi arcs, struck through */
     BIRDY_ICON_MOON,     /* a crescent, for night */
 } birdy_icon_t;

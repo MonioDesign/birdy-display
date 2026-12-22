@@ -17,6 +17,9 @@
 /* Start keeping time, with the bedtime ("22:30", or "" for the default) and the daytime
  * brightness. Call once, after display_start() and before anything reads the clock. */
 void night_start(const char *bedtime, int day_percent);
+/* The daytime brightness, from the settings screen: shown at once by day; evening is no brighter. */
+void night_set_day_brightness(int percent);
+int night_day_brightness(void);
 
 /* From each answer of /api/today: when Birdy answered (UTC, 0 if it didn't say) and its local
  * date and time ("2026-12-21", "15:12"). Call with the LVGL lock held. */

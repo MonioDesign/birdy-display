@@ -134,6 +134,7 @@ esp_err_t display_start(lv_display_rotation_t rotation)
         lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
         lv_indev_set_read_cb(indev, touch_read_cb);
         lv_indev_set_display(indev, s_disp);
+        lv_indev_set_long_press_time(indev, 1000); /* press and hold for the settings: a full second */
     }
 
     xTaskCreatePinnedToCore(lvgl_task, "lvgl", 8192, NULL, 4, NULL, 1);

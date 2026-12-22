@@ -21,6 +21,7 @@ const birdy_latest_t *sample_latest(void)
         .minutes_ago = 4,
         .status = "winter_visitor",
         .notable = "First this week",
+        .file_name = "Redwing-91-2026-12-21-birdnet-10:38:12.mp3",
         .photo = PHOTO(redwing),
     };
     return &s;

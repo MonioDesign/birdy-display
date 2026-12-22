@@ -18,6 +18,7 @@ typedef struct {
     int minutes_ago;         /* -1 unless it was today */
     const char *status;      /* /api/phenology key: "winter_visitor" */
     const char *notable;     /* "First this week", or Birdy's warning that it may be a misidentification */
+    const char *file_name;   /* BirdNET's recording, for /api/audio/: NULL if Birdy doesn't say */
     birdy_photo_t photo;
 } birdy_latest_t;
 

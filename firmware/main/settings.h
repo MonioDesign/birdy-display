@@ -49,5 +49,9 @@ void settings_message_seen(void);
 /* Another Wi-Fi without a card reader (the console's `wifi`): saved as if read from a card, to join
  * from the next start. A card in the slot still wins at power-on. NULL, or what's wrong. */
 const char *settings_set_wifi(const char *name, const char *password);
+/* A level set on the display's own settings screen (volume, brightness, autoplay), not the card:
+ * `fallback` until one is saved. Saving writes flash: not from a task with its stack in PSRAM. */
+int settings_get_level(const char *key, int fallback);
+void settings_set_level(const char *key, int value);
 /* What's wrong with the file on the card, as a sentence for the screen, or NULL. */
 const char *settings_mistake(void);

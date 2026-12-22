@@ -140,7 +140,7 @@ static void tick(lv_timer_t *t)
             fade_to(0, 0);
             screens_wake();
         }
-        fade_to(p == PHASE_DAY ? s_day_percent : EVENING_PERCENT, FADE_MS);
+        fade_to(p == PHASE_DAY ? s_day_percent : LV_MIN(EVENING_PERCENT, s_day_percent), FADE_MS);
         return;
     }
 
@@ -226,6 +226,21 @@ void night_start(const char *bedtime, int day_percent)
     lv_lock();
     lv_timer_create(tick, 200, NULL); /* often enough that a touch in the dark answers at once */
     lv_unlock();
+}
+
+void night_set_day_brightness(int percent)
+{
+    s_day_percent = percent;
+    if (s_phase == PHASE_DAY || s_phase == PHASE_EVENING) {
+        fade_to(s_phase == PHASE_DAY ? percent : LV_MIN(EVENING_PERCENT, percent), 150); /* not 3 s */
+    } else if (s_phase != PHASE_NIGHT) {
+        display_set_brightness(percent); /* no clock yet */
+    }
+}
+
+int night_day_brightness(void)
+{
+    return s_day_percent;
 }
 
 bool night_pretend(const char *hhmm)

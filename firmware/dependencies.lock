@@ -23,6 +23,16 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 0.5.3
+  espressif/esp_audio_codec:
+    component_hash: 97643cfbc71e68b2bbf6aeaf91d1a5e385ece2accf94660710584c985dd3e1fc
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.7.0
   espressif/esp_codec_dev:
     component_hash: df70f10af8d7b922add7b9d07372c9c97ab356e58d72b7a892050227c2d44348
     dependencies:
@@ -366,10 +376,11 @@ dependencies:
       type: service
     version: 2.0.0
 direct_dependencies:
+- espressif/esp_audio_codec
 - espressif/esp_new_jpeg
 - idf
 - lvgl/lvgl
 - waveshare/esp32_s3_touch_amoled_2_16
-manifest_hash: 48043da852f01d617c9a54cb3b9db82c28d2f514699ee3ca355472916322bbda
+manifest_hash: 92dc7520c3c23d295a2701597d009a06596f1a3a65ea37a3194ee5a76cab1785
 target: esp32s3
 version: 2.0.0

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "audio.h"
 #include "birdy.h"
 #include "display.h"
 #include "esp_console.h"
@@ -73,6 +74,28 @@ static int cmd_message(int argc, char **argv)
     screens_preview_message(text);
     lv_unlock();
     printf("Showing %u characters\n", (unsigned)strlen(text));
+    return 0;
+}
+
+/* The play button, without a finger: the latest bird's recording on Just heard, or stop it. */
+static int cmd_play(int argc, char **argv)
+{
+    lv_lock();
+    if (!screens_playing() && screens_current() != SCREEN_JUST_HEARD) {
+        screens_show(SCREEN_JUST_HEARD);
+    }
+    const char *said = screens_play_tapped();
+    lv_unlock();
+    printf("%s\n", said);
+    return 0;
+}
+
+static int cmd_volume(int argc, char **argv)
+{
+    if (argc >= 2) {
+        audio_set_volume(atoi(argv[1]));
+    }
+    printf("Volume %d (until the next restart)\n", audio_volume());
     return 0;
 }
 
@@ -255,6 +278,9 @@ void devconsole_start(void)
         {.command = "birdy", .help = "The Wi-Fi, Birdy's address and what it last said", .func = cmd_birdy},
         {.command = "message", .help = "message \"Words\": try a message on the message screen (not saved)",
          .func = cmd_message},
+        {.command = "play", .help = "Play the latest bird's recording, or stop it (the play button)",
+         .func = cmd_play},
+        {.command = "volume", .help = "volume [0-100]: the speaker, until the next restart", .func = cmd_volume},
         {.command = "wifi", .help = "wifi \"Name\" [\"password\"]: join another Wi-Fi (a card still wins)",
          .func = cmd_wifi},
         {.command = "night", .help = "night [HH:MM|off]: the clock and the night, or pretend it's HH:MM",

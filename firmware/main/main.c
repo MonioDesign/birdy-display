@@ -1,6 +1,7 @@
 /* Birdy Display: a desk screen for what Birdy has heard. */
 #include <stdio.h>
 
+#include "audio.h"
 #include "birdy.h"
 #include "devconsole.h"
 #include "display.h"
@@ -18,6 +19,16 @@
 static const char *TAG = "birdy";
 
 #define BRIGHTNESS_DEFAULT 70 /* percent; kind to the AMOLED */
+#define VOLUME_DEFAULT 70     /* percent */
+
+/* What the settings screen changed, kept for next time. Called in LVGL's task (internal stack). */
+static void save_levels(int volume, int brightness, bool autoplay)
+{
+    settings_set_level("volume", volume);
+    settings_set_level("brightness", brightness);
+    settings_set_level("autoplay", autoplay);
+    ESP_LOGI(TAG, "Saved: volume %d, brightness %d, autoplay %s", volume, brightness, autoplay ? "on" : "off");
+}
 
 static void nvs_start(void)
 {
@@ -64,21 +75,25 @@ void app_main(void)
     ESP_ERROR_CHECK(display_start(rotation));
     const settings_card_t card = settings_init();
 
+    const int brightness = settings_get_level("brightness", BRIGHTNESS_DEFAULT);
     lv_lock();
     if (settings_message_pending()) {
         screens_set_message(settings_get()->message, settings_message_seen);
     }
+    screens_set_settings(settings_get_level("autoplay", 0), save_levels);
     show_start(card);
     lv_unlock();
 
     vTaskDelay(pdMS_TO_TICKS(200)); /* let the first frame reach the panel before lighting it */
-    display_set_brightness(BRIGHTNESS_DEFAULT);
+    display_set_brightness(brightness);
     ESP_LOGI(TAG, "Showing the first screen at %d degrees (last restart: %s)", rotation * 90,
              devconsole_reset_reason());
 
     const settings_t *s = settings_get();
-    night_start(s->bedtime, BRIGHTNESS_DEFAULT); /* before reading Birdy, which sets its clock */
+    night_start(s->bedtime, brightness); /* before reading Birdy, which sets its clock */
     orientation_start();
+    audio_set_volume(settings_get_level("volume", VOLUME_DEFAULT));
+    audio_start(); /* the play button's player: nothing set up until the first recording */
     devconsole_start();
 
     if (card != SETTINGS_CARD_MISTAKE && settings_have_wifi()) {
