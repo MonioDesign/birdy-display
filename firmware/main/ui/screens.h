@@ -100,4 +100,7 @@ bool screens_asleep(void);
 
 /* How screens change: a straight cut (the default), or a dip through black. */
 void screens_set_dip(bool dip);
+/* Show the sample data (and its credited photos) instead of Birdy's: for pictures of the screens
+ * that hold nothing from a real garden. Until turned off or the next restart. */
+void screens_set_sample(bool sample);
 bool screens_get_dip(void);

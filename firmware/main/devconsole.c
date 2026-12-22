@@ -192,6 +192,19 @@ static int cmd_rotate(int argc, char **argv)
     return 0;
 }
 
+static int cmd_sample(int argc, char **argv)
+{
+    if (argc < 2 || (strcmp(argv[1], "on") != 0 && strcmp(argv[1], "off") != 0)) {
+        printf("sample on|off\n");
+        return 1;
+    }
+    lv_lock();
+    screens_set_sample(argv[1][1] == 'n');
+    lv_unlock();
+    printf("%s\n", argv[1][1] == 'n' ? "Showing the sample data (until \"sample off\" or a restart)" : "Showing Birdy's data");
+    return 0;
+}
+
 static int cmd_screen(int argc, char **argv)
 {
     if (argc < 2) {
@@ -272,6 +285,8 @@ void devconsole_start(void)
         {.command = "screenshot", .help = "The screen as base64 RGB565", .func = cmd_screenshot},
         {.command = "rotate", .help = "rotate 0|90|180|270|auto", .func = cmd_rotate},
         {.command = "screen", .help = "screen [name|next|prev]: show a screen, or list them", .func = cmd_screen},
+        {.command = "sample", .help = "sample on|off: the sample data instead of Birdy's, for pictures",
+         .func = cmd_sample},
         {.command = "transition", .help = "transition [cut|dip]: how screens change", .func = cmd_transition},
         {.command = "brightness", .help = "brightness 0-100", .func = cmd_brightness},
         {.command = "accel", .help = "The accelerometer and the rotation it asks for", .func = cmd_accel},

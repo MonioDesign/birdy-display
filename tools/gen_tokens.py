@@ -4,8 +4,8 @@
 Birdy keeps every colour in frontend/src/styles/tokens.css as "r g b" channels, once for the light
 theme and once for the dark. This script reads that file and writes
 firmware/main/ui/generated/birdy_tokens.{h,c}: one lv_color_t palette per theme, plus the radii
-and motion durations. Nothing in the firmware writes a hex by hand; change Birdy's tokens.css and
-run this again.
+and motion durations. It also copies the file as it is to docs/birdy-tokens.css, for the printed
+quick-start card. Nothing here writes a hex by hand; change Birdy's tokens.css and run this again.
 
     python3 tools/gen_tokens.py                      # from the public Birdy repo on GitHub
     python3 tools/gen_tokens.py path/to/tokens.css   # from a local Birdy checkout
@@ -17,6 +17,7 @@ from pathlib import Path
 
 PUBLIC_TOKENS = "https://raw.githubusercontent.com/ideabake/birdy-pi/main/frontend/src/styles/tokens.css"
 OUT_DIR = Path(__file__).resolve().parent.parent / "firmware" / "main" / "ui" / "generated"
+DOCS_TOKENS = Path(__file__).resolve().parent.parent / "docs" / "birdy-tokens.css"
 
 RGB = re.compile(r"--([a-z0-9-]+):\s*(\d+)\s+(\d+)\s+(\d+)\s*;")
 PX = re.compile(r"--(radius-[a-z]+):\s*(\d+)px")
@@ -106,6 +107,9 @@ def main():
     (OUT_DIR / "birdy_tokens.h").write_text("\n".join(h))
     (OUT_DIR / "birdy_tokens.c").write_text("\n".join(c))
     print(f"{len(names)} colours per theme, {len(radii)} radii, {len(motion)} durations -> {OUT_DIR}")
+    DOCS_TOKENS.parent.mkdir(parents=True, exist_ok=True)
+    DOCS_TOKENS.write_text(f"/* Birdy's tokens.css, copied by tools/gen_tokens.py from {source}. Don't edit. */\n" + css)
+    print(f"A copy -> {DOCS_TOKENS}")
 
 
 if __name__ == "__main__":

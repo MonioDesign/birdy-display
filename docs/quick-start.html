@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Birdy Display: quick start</title>
+<!-- A card for the box: two A6 panels on an A4 sheet. Print A4 landscape at 100% (actual size),
+     cut along the corner marks and fold at the middle marks, back to back. Colours are Birdy's
+     tokens (birdy-tokens.css, copied by tools/gen_tokens.py); type is Birdy's Figtree and Source
+     Serif 4 at its roles. -->
+<link rel="stylesheet" href="birdy-tokens.css">
+<style>
+  @font-face {
+    font-family: "Figtree";
+    src: url("../assets/fonts/figtree-latin-wght-normal.woff2") format("woff2");
+    font-weight: 300 900;
+  }
+  @font-face {
+    font-family: "Source Serif 4";
+    src: url("../assets/fonts/source-serif-4-latin-wght-normal.woff2") format("woff2");
+    font-weight: 200 900;
+  }
+  @page { size: A4 landscape; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 297mm; height: 210mm; }
+  body {
+    position: relative;
+    font-family: "Figtree", system-ui, sans-serif;
+    color: rgb(var(--ink));
+    background: white;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  @media screen {
+    html { background: rgb(var(--sunken)); }
+    body { margin: 10mm auto; box-shadow: 0 1mm 4mm rgb(0 0 0 / 0.12); }
+  }
+
+  /* The card: 210 × 148 mm, two A6 panels; marks outside it only, so nothing prints on its edge */
+  .card { position: absolute; left: 43.5mm; top: 31mm; width: 210mm; height: 148mm; display: flex; }
+  .mark { position: absolute; background: rgb(var(--ink-3)); }
+  .h { height: 0.2mm; width: 6mm; }
+  .v { width: 0.2mm; height: 6mm; }
+
+  .panel { width: 105mm; height: 148mm; padding: 9mm 8.5mm 8mm; display: flex; flex-direction: column; }
+  .eyebrow {
+    font-size: 6.6pt; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;
+    color: rgb(var(--ink-3));
+  }
+  h1 {
+    font-family: "Source Serif 4", Georgia, serif; font-weight: 600; font-size: 17pt;
+    line-height: 1.12; letter-spacing: -0.01em; margin: 2.2mm 0 5.5mm;
+  }
+  h2 { margin: 0 0 2.2mm; }
+  p, li { font-size: 8.7pt; line-height: 1.42; }
+  b { font-weight: 650; }
+  .small { font-size: 7.5pt; line-height: 1.4; color: rgb(var(--ink-3)); }
+
+  ol { list-style: none; display: flex; flex-direction: column; gap: 3.4mm; }
+  ol li { display: grid; grid-template-columns: 5.4mm 1fr; column-gap: 2.2mm; }
+  .n {
+    width: 5.4mm; height: 5.4mm; border-radius: 50%; display: grid; place-items: center;
+    background: rgb(var(--accent-soft)); color: rgb(var(--accent-strong));
+    font-size: 7.4pt; font-weight: 700; margin-top: 0.2mm;
+  }
+  pre {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 7pt; line-height: 1.5;
+    background: rgb(var(--page)); border: 0.2mm solid rgb(var(--line)); border-radius: 1.6mm;
+    padding: 2mm 2.4mm; margin: 1.6mm 0 1.2mm; color: rgb(var(--ink));
+  }
+  pre .fill { color: rgb(var(--accent-strong)); font-weight: 600; }
+
+  ul { list-style: none; display: flex; flex-direction: column; gap: 2.4mm; }
+  ul li { padding-left: 3.4mm; position: relative; }
+  ul li::before {
+    content: ""; position: absolute; left: 0; top: 1.55mm; width: 1.2mm; height: 1.2mm;
+    border-radius: 50%; background: rgb(var(--line));
+  }
+  .play {
+    display: inline-grid; place-items: center; width: 3.6mm; height: 3.6mm; border-radius: 50%;
+    background: rgb(var(--accent)); vertical-align: -0.8mm; margin: 0 0.3mm;
+  }
+  .play svg { width: 1.7mm; height: 1.7mm; margin-left: 0.25mm; }
+  .rule { height: 0.2mm; background: rgb(var(--line)); margin: 4.6mm 0 4mm; }
+  .foot { margin-top: auto; }
+</style>
+</head>
+<body>
+
+<!-- Cut marks at the corners, fold marks at the middle, all outside the card -->
+<div class="mark h" style="left:36.5mm; top:31mm"></div>
+<div class="mark v" style="left:43.5mm; top:24mm"></div>
+<div class="mark h" style="left:254.5mm; top:31mm"></div>
+<div class="mark v" style="left:253.3mm; top:24mm"></div>
+<div class="mark h" style="left:36.5mm; top:178.8mm"></div>
+<div class="mark v" style="left:43.5mm; top:180mm"></div>
+<div class="mark h" style="left:254.5mm; top:178.8mm"></div>
+<div class="mark v" style="left:253.3mm; top:180mm"></div>
+<div class="mark v" style="left:148.4mm; top:22mm; height:7mm; opacity:0.5"></div>
+<div class="mark v" style="left:148.4mm; top:181mm; height:7mm; opacity:0.5"></div>
+
+<div class="card">
+
+  <section class="panel">
+    <div class="eyebrow">Birdy Display</div>
+    <h1>Quick start guide</h1>
+
+    <h2 class="eyebrow">Setting it up</h2>
+    <ol>
+      <li><span class="n">1</span><div>
+        <p><b>Fill in the card.</b> Put the microSD card in a computer and open
+        <b>birdy-display.json</b> in a plain-text editor. Add your Wi-Fi, and the address you
+        open Birdy at:</p>
+<pre>"wifi": {
+  "name": "<span class="fill">Your Wi-Fi</span>",
+  "password": "<span class="fill">its password</span>"
+},
+"birdy": "<span class="fill">http://birdnetpi.local:3001</span>",
+"bedtime": "22:30"</pre>
+        <p class="small">Keep the quotes straight ("), as they are.</p>
+      </div></li>
+      <li><span class="n">2</span><div>
+        <p><b>Card in, then power.</b> Push the card into the slot on the left side until it
+        clicks, then plug the display into any USB-C phone charger.</p>
+      </div></li>
+      <li><span class="n">3</span><div>
+        <p><b>Watch it join.</b> It says how it’s getting on, and what’s wrong if something is.
+        Fix the card and put it back: it starts again by itself.</p>
+      </div></li>
+    </ol>
+
+    <p class="small foot">It needs 2.4 GHz Wi-Fi, which most home routers offer alongside 5 GHz.</p>
+  </section>
+
+  <section class="panel">
+    <h2 class="eyebrow">Using it</h2>
+    <ul>
+      <li><b>Swipe</b> left or right: Just heard, Today, Top five and a garden fact. Tap the fact
+        for another.</li>
+      <li><b>Tap</b> <span class="play"><svg viewBox="0 0 10 10"><path d="M1 0.6 L9.4 5 L1 9.4 Z" fill="rgb(var(--on-accent))"/></svg></span>
+        to hear the bird.</li>
+      <li><b>Press and hold</b> anywhere for settings: volume, brightness, and playing each new
+        bird as it’s heard.</li>
+      <li><b>Leave it</b> and it moves on by itself, back to Just heard for a bird that’s new
+        this week.</li>
+      <li><b>At night</b> it dims after dusk and sleeps from bedtime (the card’s
+        <b>bedtime</b>) until the dawn chorus. Touch it to see the time.</li>
+    </ul>
+
+    <div class="rule"></div>
+
+    <h2 class="eyebrow">Good to know</h2>
+    <ul>
+      <li>Once birds are showing, the card can come out: the display remembers. To change
+        something later, edit the card, put it back and unplug the display for a moment.</li>
+      <li>If Birdy can’t be reached, it keeps the last birds and says since when.</li>
+      <li>The buttons on top aren’t needed.</li>
+    </ul>
+
+  </section>
+
+</div>
+</body>
+</html>

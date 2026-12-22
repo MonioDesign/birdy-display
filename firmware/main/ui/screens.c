@@ -98,6 +98,7 @@ static bool s_autoplay_pending;    /* a new bird to play once the one playing ha
 static void (*s_save)(int volume, int brightness, bool autoplay);
 static bool s_settings_dirty;      /* changed on the settings screen, not saved yet */
 static screen_id_t s_settings_from = SCREEN_JUST_HEARD; /* where the settings screen goes back to */
+static bool s_sample;              /* the sample data even with Birdy's (the console's sample on) */
 
 /* Nothing heard yet: a Birdy with no detections at all. */
 static lv_obj_t *nothing_yet(const char *eyebrow, const char *title)
@@ -148,7 +149,7 @@ static lv_obj_t *build(screen_id_t id)
     if (id == SCREEN_STATUS) {
         return screen_status_create(s_status[0][0] ? s_status[0] : NULL, s_status[1], s_status[2][0] ? s_status[2] : NULL);
     }
-    lv_obj_t *scr = s_live ? build_live(id) : NULL;
+    lv_obj_t *scr = s_live && !s_sample ? build_live(id) : NULL;
     if (scr) {
         return scr;
     }
@@ -530,6 +531,14 @@ bool screens_asleep(void)
 void screens_set_dip(bool dip)
 {
     s_dip = dip;
+}
+
+void screens_set_sample(bool sample)
+{
+    s_sample = sample;
+    if (s_current < SCREEN_DAY_COUNT || s_current == SCREEN_OUT_OF_REACH) {
+        load(s_current);
+    }
 }
 
 bool screens_get_dip(void)

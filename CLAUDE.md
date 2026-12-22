@@ -23,7 +23,7 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/main/birdy.c` | Reads Birdy (`/api/today`, `/api/insights`, `/api/series/days`, `/api/images`), fetches the photos, hands it all to the screens |
 | `firmware/main/night.c` | The clock (Birdy's) and the night: dimmer from dusk, dark from bedtime to the dawn chorus |
 | `firmware/main/audio.c` | Plays a recording: fetches the MP3 from Birdy, decodes it (`esp_audio_codec`) and sends it to the ES8311 and the speaker |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message`, `wifi`, `play`, `volume` |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message`, `wifi`, `play`, `volume`, `sample` |
 | `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
 | `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
 | `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
@@ -33,11 +33,13 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/main/ui/generated/` | Made by the scripts in `tools/`; never edit by hand |
 | `firmware/dependencies.lock` | Pins the component versions (committed) |
 | `firmware/partitions.csv` | 16 MB: two 4 MB app slots for updates over Wi-Fi, a 64 KB core dump, 7.8 MB `storage` |
-| `tools/gen_tokens.py` | Birdy's `tokens.css` → `birdy_tokens.[ch]` (both themes, radii, motion) |
+| `tools/gen_tokens.py` | Birdy's `tokens.css` → `birdy_tokens.[ch]` (both themes, radii, motion), and a copy in `docs/` |
 | `tools/gen_fonts.py` | `assets/fonts` → LVGL fonts for each type role |
 | `tools/device.py` | Log, screenshot and console commands over USB, from the Mac |
 | `tools/fake_birdnet.py` | A made-up BirdNET-Pi `birds.db` for testing against a real Birdy, with `--live` adding birds as they're "heard" and `--audio` a made-up recording for each (ffmpeg) |
 | `assets/fonts/` | Birdy's Figtree and Source Serif 4 (variable woff2, OFL) |
+| `README.md`, `docs/img/` | For people: what it is and how to set it up. The pictures are device screenshots of the sample data (`sample on` in the console), so they hold nothing from a real garden |
+| `docs/quick-start.html` | A card for the box: setup and use on two A6 panels, printed A4 landscape at 100%, cut and folded. Birdy's tokens (`docs/birdy-tokens.css`, copied by `gen_tokens.py`) and fonts |
 
 ## Ground rules
 - **Birdy is read-only from here.** GET requests only, and gently: `/api/today` no more than every
@@ -277,6 +279,7 @@ tools/.venv/bin/python tools/device.py run "birdy"           # uptime, last rest
 tools/.venv/bin/python tools/device.py run "night 23:10"     # pretend it's 23:10; "night off" for the real time
 tools/.venv/bin/python tools/device.py run "play"            # play (or stop) the latest bird's recording
 tools/.venv/bin/python tools/device.py run "volume 50"       # 0 to 100, until the next restart (the settings screen keeps it)
+tools/.venv/bin/python tools/device.py run "sample on"       # the sample data instead of Birdy's, for pictures; "sample off" 
 tools/.venv/bin/python tools/device.py run 'message "Hello"' # try a message's wording (not kept)
 tools/.venv/bin/python tools/device.py wifi                  # join another Wi-Fi without the card
 tools/.venv/bin/python tools/device.py log --reset           # restart and print the boot log
