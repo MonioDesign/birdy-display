@@ -222,6 +222,8 @@ behind that are in `orientation.c`.
   alternative, kept behind `transition dip` in the console, dips through black with the panel's
   brightness (0x51: down in 120 ms, the new screen drawn while dark, up in 200 ms, Birdy's motion
   tokens). Brightness changes go under the LVGL lock, as the command shares the bus with the frames.
+- **The version** is `PROJECT_VER` in `firmware/CMakeLists.txt` (1.0 is the first release), shown
+  on the settings screen and in the boot log. Raise it for each release.
 - **Releases** (later): GitHub Actions builds the firmware; an install page with ESP Web Tools flashes
   it from a browser; the device can update itself from the latest release over Wi-Fi.
 
