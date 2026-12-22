@@ -203,6 +203,9 @@ static int http_get(const char *url, body_t *b, size_t max, int timeout_ms)
         .crt_bundle_attach = esp_crt_bundle_attach,
         .max_redirection_count = 3,
         .buffer_size = 2048,
+        /* The request line holds the whole address, and a photo's can be long: the Song Thrush's
+         * file name is in Russian, 587 characters percent-encoded, past the default 512. */
+        .buffer_size_tx = 2048,
     };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     if (!h) {
@@ -532,9 +535,14 @@ static void widen(char *url, size_t cap)
     if (digits == px || digits == url || digits[-1] != '/' || atoi(digits) >= PHOTO_WIDTH) {
         return;
     }
-    char rest[256];
-    snprintf(rest, sizeof(rest), "%s", px);
-    snprintf(digits, cap - (size_t)(digits - url), "%d%s", PHOTO_WIDTH, rest);
+    char width[12];
+    const size_t w = (size_t)snprintf(width, sizeof(width), "%d", PHOTO_WIDTH);
+    const size_t tail = strlen(px) + 1; /* "px-" to the end, with its '\0': can be long (fetch_photo) */
+    if ((size_t)(digits - url) + w + tail > cap) {
+        return;
+    }
+    memmove(digits + w, px, tail);
+    memcpy(digits, width, w);
 }
 
 /* Fetch one bird's photo. Returns when to try again if there's none (0 on success). */
@@ -557,11 +565,19 @@ static int64_t fetch_photo(const char *sci, body_t *jpeg)
         ESP_LOGI(TAG, "No photo for %s", sci);
         return PHOTO_NONE_RETRY_MS;
     }
-    char img[512];
-    snprintf(img, sizeof(img), "%s", image);
+    /* Sized to the address: a file name in another script is long once percent-encoded (the Song
+     * Thrush's is 587 characters), and cutting it short makes a bad request. */
+    const size_t cap = strlen(image) + 8; /* widen() may add a digit */
+    char *img = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!img) {
+        cJSON_Delete(root);
+        return PHOTO_FAIL_RETRY_MS;
+    }
+    snprintf(img, cap, "%s", image);
     cJSON_Delete(root);
-    widen(img, sizeof(img));
+    widen(img, cap);
     const int status = http_get(img, jpeg, 512 * 1024, 15000);
+    heap_caps_free(img);
     if (status != 200) {
         ESP_LOGW(TAG, "Photo for %s: HTTP %d", sci, status);
         return PHOTO_FAIL_RETRY_MS;
