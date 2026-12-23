@@ -33,6 +33,8 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/main/ui/generated/` | Made by the scripts in `tools/`; never edit by hand |
 | `firmware/dependencies.lock` | Pins the component versions (committed) |
 | `firmware/partitions.csv` | 16 MB: two 4 MB app slots for updates over Wi-Fi, a 64 KB core dump, 7.8 MB `storage` |
+| `hardware/stand.scad` | A desk stand in OpenSCAD, the source: change it here, then export the STLs (the commands are at its top) |
+| `hardware/stand.stl`, `fit-test.stl` | Exported, ready to slice: the stand laid on its speaker's side (supports inside the cup, not only from the bed), and the cup's front 18 mm stood on its face (no supports) |
 | `tools/gen_tokens.py` | Birdy's `tokens.css` → `birdy_tokens.[ch]` (both themes, radii, motion), and a copy in `docs/` |
 | `tools/gen_fonts.py` | `assets/fonts` → LVGL fonts for each type role |
 | `tools/device.py` | Log, screenshot and console commands over USB, from the Mac |
@@ -89,8 +91,9 @@ area 38.99 square; back corners R5.8; four back screws 37.0 × 34.0 apart. Looki
 three buttons on top (KEY, PWR, BOOT, Φ5.3 at 10 mm pitch), USB-C on the bottom, microSD slot on the
 left, speaker grille on the right.
 
-**Orientation.** With the USB-C at the bottom the case can't stand on a desk without a stand.
-Turned 90° anticlockwise it stands on the microSD side, with the USB-C on the right and the speaker
+**Orientation.** In its stand (`hardware/`) the display stands USB-C down, at rotation 0: the
+plug hangs behind the neck and the cable runs back along the foot. Without a stand, with the USB-C
+at the bottom the case can't stand on a desk. Turned 90° anticlockwise it stands on the microSD side, with the USB-C on the right and the speaker
 grille facing up; turned clockwise it would stand on (and muffle) the speaker. The screen is square,
 so every orientation gets the same layout: the IMU turns it to match (`orientation.c`, after a second
 steady; lying flat keeps the last rotation), and the console's `rotate` locks it. In LVGL's terms,
@@ -169,6 +172,19 @@ behind that are in `orientation.c`.
   (`screens_set_daylight`), and light until there's a clock (the demo). Each screen is built from
   `birdy`, the palette pointer, which `load()` sets for every screen, so a change is a rebuild (a
   cut). The night and dark screens are always dark. The setup QR code is dark on light in both.
+- **The stand** (`hardware/stand.scad`): one bent ribbon, a foot under the display that turns up
+  into a neck leaning back 25°, and a cup the display sits in with its glass flush. The sizes are
+  Waveshare's drawing; a printed fit test fitted within a fraction of a millimetre (the case
+  measured 46.14 mm wide with calipers), so print `fit-test.stl` again before changing the cup's
+  size or fits. The three buttons share one slot (a hole each was too small for a finger), the
+  speaker has a window (placed from a photo), the plug a hole underneath, and the push-out hole is
+  in the back. The cable is plugged in with the display in the stand, from inside the bend: the neck
+  is long enough to hold the plug lined up under the socket before pushing it in (`plug_travel`, for
+  a plug up to 25 mm), and the cable then lies in a slot down the middle of the foot, out at the
+  back, so the front stays whole. The microSD slot is covered: the card is only for setup. It prints on its side, so the
+  cup's outside corners meet the sides as a 45° bevel: rounded all the way, they drooped into a lip
+  at the bed and stepped at the top. The stand is light, so a
+  hand on the foot steadies it when pressing the screen.
 - **Burn-in care:** besides the night and the idle rotation, every 5 minutes the whole layout moves
   to the next of nine offsets within 4 px (a third of a millimetre), translating each screen's
   children, so no edge stays on the same pixels.

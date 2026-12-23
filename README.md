@@ -83,6 +83,17 @@ A card to print and put in the box, with the setup and how to use it, is in
 [docs/quick-start.html](docs/quick-start.html). Open it in a browser and print it A4 landscape at
 100%, then cut at the corner marks and fold at the middle marks.
 
+**A stand** to 3D-print is in [hardware/](hardware/). The display stands in it with the USB-C at
+the bottom and pushes out through the hole in the back. With the display in, plug the cable in from
+inside the stand's curve, then lay the cable in the slot down the middle of the foot, so it runs
+out behind, hidden from the front. Print `fit-test.stl` first: it's the front of the stand's cup, so sliding the display in checks the fit
+in a short print, with no supports. Then `stand.stl`, which prints on its side with the speaker's
+window on the bed. The other side is a roof over the inside of the cup, so turn supports on and
+"on build plate only" off: they stand inside the cup, where the display hides any marks, and in
+the foot's cable slot. An elephant foot compensation of about 0.15 mm keeps the edges on the bed
+clean. `stand.scad` is the design, in [OpenSCAD](https://openscad.org), for changing it.
+The card slot is covered, so take the display out to change the card.
+
 ## Using it
 
 - **Swipe** left or right through Just heard, Today, Top five and a garden fact. On the fact, tap
