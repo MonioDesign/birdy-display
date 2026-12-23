@@ -5,7 +5,8 @@
  * time, summer time included, with no time zone to set and no time server to reach. Until Birdy
  * first answers it doesn't know the time, and stays as it is by day.
  *
- * By day the screen is as bright as set. From dusk (half an hour after Birdy's sunset) it's dimmer.
+ * By day the screen is as bright as set. From dusk (half an hour after Birdy's sunset) it's dimmer,
+ * and with the Auto theme it turns from Birdy's light colours to its dark ones.
  * At bedtime (the card's "bedtime", 22:30 unless it says otherwise) it goes dark until the dawn
  * chorus: Birdy's usual start against sunrise, with today's sunrise. Touched in the dark, it shows
  * the night screen, dim, for 30 s. */

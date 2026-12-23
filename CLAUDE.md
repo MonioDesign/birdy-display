@@ -6,7 +6,7 @@ Waveshare ESP32-S3-Touch-AMOLED-2.16 and reads Birdy's API over the home Wi-Fi.
 
 **Where it is:** the firmware joins the Wi-Fi from a settings file on a microSD card, reads Birdy
 and shows the first version's screens in Birdy's look with its data and Wikipedia's photos: swipe
-between them, and the IMU turns them. Out of the box, with no Wi-Fi to join, it shows sample birds. It dims at dusk, sleeps from bedtime to the dawn chorus and
+between them, and the IMU turns them. Out of the box, with no Wi-Fi to join, it shows sample birds. It's in Birdy's light colours by day and its dark ones from dusk (or either, as chosen), dims at dusk, sleeps from bedtime to the dawn chorus and
 moves its layout now and then for the AMOLED. It plays each bird's recording through its speaker,
 on a tap or, if chosen on its settings screen, as each bird is heard. Tested against Birdy's public
 release with made-up birds and recordings (`tools/fake_birdnet.py`). Not yet: the phone setup.
@@ -23,7 +23,7 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/main/birdy.c` | Reads Birdy (`/api/today`, `/api/insights`, `/api/series/days`, `/api/images`), fetches the photos, hands it all to the screens |
 | `firmware/main/night.c` | The clock (Birdy's) and the night: dimmer from dusk, dark from bedtime to the dawn chorus |
 | `firmware/main/audio.c` | Plays a recording: fetches the MP3 from Birdy, decodes it (`esp_audio_codec`) and sends it to the ES8311 and the speaker |
-| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message`, `wifi`, `play`, `volume`, `sample` |
+| `firmware/main/devconsole.c` | Developer console on the USB port: `screenshot`, `screen`, `transition`, `rotate`, `brightness`, `accel`, `birdy`, `night`, `message`, `wifi`, `play`, `volume`, `theme`, `sample` |
 | `firmware/main/ui/theme.[ch]` | Birdy's type roles, scale, chips, drawn icons, number formatting and `seq` steps, on top of the generated tokens and fonts |
 | `firmware/main/ui/model.h` | What the screens show, in the shape of Birdy's API; NULL or -1 for "not known" |
 | `firmware/main/ui/screen_*.c` | One file per screen (see Decisions); `screens.c` moves between them |
@@ -53,7 +53,7 @@ Keep this file describing how things are: replace a section when what it says ch
   number with a baseline, colour only for data, 24-hour times (`06:26`), dates as `4 May`, no
   count-ups, motion is opacity and transform only.
 - **Look after the AMOLED.** Nothing static for hours: dim or sleep at night, shift the layout a few
-  pixels now and then, prefer the dark tokens.
+  pixels now and then, dark in the evening (the Auto theme) and always at night.
 - **Tolerant of Birdy's version.** Birdy may be the public release on a Pi
   (`http://birdnetpi.local:3001` by default) or an older copy on another machine. A missing endpoint
   or field means "don't show that", never a crash or a blank screen. Keep the last good data when
@@ -164,6 +164,11 @@ behind that are in `orientation.c`.
   evening. Touched in the dark, the night screen comes up at 25% for 30 s; nothing swipes or
   moves on while it's asleep. `night 23:10` in the console pretends it's that time, `night off`
   goes back.
+- **Light and dark** (Birdy's two palettes, both generated): the settings screen's Theme is Auto
+  (the default), Light or Dark. Auto is light by day and dark from dusk, as `night.c` says
+  (`screens_set_daylight`), and light until there's a clock (the demo). Each screen is built from
+  `birdy`, the palette pointer, which `load()` sets for every screen, so a change is a rebuild (a
+  cut). The night and dark screens are always dark. The setup QR code is dark on light in both.
 - **Burn-in care:** besides the night and the idle rotation, every 5 minutes the whole layout moves
   to the next of nine offsets within 4 px (a third of a millimetre), translating each screen's
   children, so no edge stays on the same pixels.
@@ -194,10 +199,11 @@ behind that are in `orientation.c`.
   - **Night:** the screen sleeps from bedtime and wakes for the dawn chorus (see "The night").
     Touched, it shows a dim clock, the day's totals against usual and when it wakes.
   - **Settings:** press and hold any day screen for a second. Volume and the daytime brightness in
-    steps of ten (each volume step plays the latest bird at the new level), "Play new birds"
-    (off at first), and lines on the Wi-Fi, Birdy's address and when it was last reached, and the
-    firmware version, for when something isn't working. Done, or 30 s untouched, goes back. Kept in
-    NVS (`settings` namespace: `volume`, `brightness`, `autoplay`), not on the card, so it's set on
+    steps of ten (each volume step plays the latest bird at the new level), the theme (Auto, Light,
+    Dark), "Play new birds" (off at first), and lines on the Wi-Fi, Birdy's address and when it was
+    last reached, and the firmware version, for when something isn't working. Done, or 30 s
+    untouched, goes back. The page is full: anything more needs room made. Kept in
+    NVS (`settings` namespace: `volume`, `brightness`, `theme`, `autoplay`), not on the card, so it's set on
     the display and lasts through restarts. Bedtime stays card-only so it can't be set in two places.
   - **Play new birds** (autoplay): each new recording plays as it arrives, on Just heard; on another
     day screen only after a minute untouched, moving to Just heard to play it. Not the bird already
@@ -225,6 +231,9 @@ behind that are in `orientation.c`.
   - Screens change on LVGL's next cycle (`lv_async_call`), never inside a touch's event handler:
     loading a screen deletes the old one while LVGL is still delivering the event to it, which
     corrupted the heap and restarted the device.
+  - Screens are built and drawn only in LVGL's task (8 KB stack). The console's commands hand
+    their screen changes and screenshots to it with `lv_async_call`: the console's 6 KB stack
+    overflowed drawing the settings screen for a screenshot.
 - **Screens change with a straight cut** (chosen on the glass). A full redraw takes about 100 ms
   here (QSPI, software rotation, 40-line buffers), so LVGL's own fades and slides stutter. The
   alternative, kept behind `transition dip` in the console, dips through black with the panel's
@@ -289,6 +298,7 @@ tools/.venv/bin/python tools/device.py run "birdy"           # uptime, last rest
 tools/.venv/bin/python tools/device.py run "night 23:10"     # pretend it's 23:10; "night off" for the real time
 tools/.venv/bin/python tools/device.py run "play"            # play (or stop) the latest bird's recording
 tools/.venv/bin/python tools/device.py run "volume 50"       # 0 to 100, until the next restart (the settings screen keeps it)
+tools/.venv/bin/python tools/device.py run "theme light"     # or dark, auto; until the next restart
 tools/.venv/bin/python tools/device.py run "sample on"       # the sample data instead of Birdy's, for pictures; "sample off" 
 tools/.venv/bin/python tools/device.py run 'message "Hello"' # try a message's wording (not kept)
 tools/.venv/bin/python tools/device.py wifi                  # join another Wi-Fi without the card

@@ -37,7 +37,7 @@ lv_obj_t *screen_setup_create(const char *network)
     lv_obj_t *qr = lv_qrcode_create(card);
     lv_qrcode_set_size(qr, size);
     lv_qrcode_set_quiet_zone(qr, true);
-    lv_qrcode_set_dark_color(qr, birdy->page);
+    lv_qrcode_set_dark_color(qr, birdy_palette_dark.page); /* dark on light, in either theme */
     lv_qrcode_set_light_color(qr, birdy_palette_light.on_player);
     lv_qrcode_update(qr, code, strlen(code));
     lv_obj_center(qr);

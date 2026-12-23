@@ -134,6 +134,7 @@ static void tick(lv_timer_t *t)
         ESP_LOGI(TAG, "%02d:%02d: %s", tm.tm_hour, tm.tm_min, PHASE_NAMES[p]);
         s_phase = p;
     }
+    screens_set_daylight(p == PHASE_DAY); /* the Auto theme: light by day, dark from dusk */
 
     if (p != PHASE_NIGHT) {
         if (screens_asleep()) { /* morning: up from dark, onto the day's screens */

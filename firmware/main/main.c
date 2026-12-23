@@ -22,12 +22,15 @@ static const char *TAG = "birdy";
 #define VOLUME_DEFAULT 70     /* percent */
 
 /* What the settings screen changed, kept for next time. Called in LVGL's task (internal stack). */
-static void save_levels(int volume, int brightness, bool autoplay)
+static void save_levels(int volume, int brightness, bool autoplay, birdy_theme_t theme)
 {
+    static const char *THEMES[] = {"auto", "light", "dark"};
     settings_set_level("volume", volume);
     settings_set_level("brightness", brightness);
     settings_set_level("autoplay", autoplay);
-    ESP_LOGI(TAG, "Saved: volume %d, brightness %d, autoplay %s", volume, brightness, autoplay ? "on" : "off");
+    settings_set_level("theme", theme);
+    ESP_LOGI(TAG, "Saved: volume %d, brightness %d, autoplay %s, theme %s", volume, brightness,
+             autoplay ? "on" : "off", THEMES[theme]);
 }
 
 static void nvs_start(void)
@@ -84,7 +87,7 @@ void app_main(void)
     if (settings_message_pending()) {
         screens_set_message(settings_get()->message, settings_message_seen);
     }
-    screens_set_settings(settings_get_level("autoplay", 0), save_levels);
+    screens_set_settings(settings_get_level("autoplay", 0), settings_get_level("theme", THEME_AUTO), save_levels);
     show_start(card, demo);
     if (demo) {
         screens_start_demo(); /* the message first, if there is one */

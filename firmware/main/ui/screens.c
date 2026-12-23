@@ -100,7 +100,9 @@ static char s_missing_file[128];   /* the recording that last couldn't be had, o
 static char s_heard_file[128];     /* the latest bird's recording, to tell a new bird by */
 static bool s_autoplay;            /* play each new bird as it's heard (the settings screen) */
 static bool s_autoplay_pending;    /* a new bird to play once the one playing has finished */
-static void (*s_save)(int volume, int brightness, bool autoplay);
+static birdy_theme_t s_theme;      /* the settings screen's Theme */
+static bool s_daylight = true;     /* day, or no clock yet: night.c says when it isn't */
+static void (*s_save)(int volume, int brightness, bool autoplay, birdy_theme_t theme);
 static bool s_settings_dirty;      /* changed on the settings screen, not saved yet */
 static screen_id_t s_settings_from = SCREEN_JUST_HEARD; /* where the settings screen goes back to */
 static bool s_sample;              /* the sample data even with Birdy's (the console's sample on) */
@@ -201,6 +203,7 @@ static lv_obj_t *build(screen_id_t id)
             .volume = audio_volume(),
             .brightness = night_day_brightness(),
             .autoplay = s_autoplay,
+            .theme = s_theme,
             .wifi = wifi,
             .birdy = birdy_line,
             .firmware = firmware,
@@ -374,7 +377,7 @@ static bool play_latest(void)
 static void save_settings(void *unused)
 {
     if (s_save) {
-        s_save(audio_volume(), night_day_brightness(), s_autoplay);
+        s_save(audio_volume(), night_day_brightness(), s_autoplay, s_theme);
     }
 }
 
@@ -419,9 +422,21 @@ static void make_room(lv_obj_t *scr, screen_id_t id)
     }
 }
 
+/* The colours a screen is built in. The night's are dark whatever the theme: it's the middle of
+ * the night, and an AMOLED's dark pixels are off. */
+static const birdy_palette_t *palette_for(screen_id_t id)
+{
+    if (id == SCREEN_NIGHT || id == SCREEN_DARK) {
+        return &birdy_palette_dark;
+    }
+    const bool light = s_theme == THEME_LIGHT || (s_theme == THEME_AUTO && s_daylight);
+    return light ? &birdy_palette_light : &birdy_palette_dark;
+}
+
 static void load(screen_id_t id)
 {
     const uint32_t t0 = esp_log_timestamp();
+    birdy = palette_for(id); /* every screen is built from `birdy`: this is the whole theme */
     if (!s_audio_timer) {
         s_audio_timer = lv_timer_create(audio_tick, 100, NULL);
     }
@@ -577,17 +592,6 @@ bool screens_get_dip(void)
     return s_dip;
 }
 
-bool screens_show_named(const char *name)
-{
-    for (int i = 0; i < SCREEN_COUNT; i++) {
-        if (strcmp(name, NAMES[i]) == 0) {
-            screens_show(i);
-            return true;
-        }
-    }
-    return false;
-}
-
 const char *screens_name(screen_id_t id)
 {
     return id < SCREEN_COUNT ? NAMES[id] : "";
@@ -701,10 +705,51 @@ void screens_set_live(const birdy_live_t *live)
     }
 }
 
-void screens_set_settings(bool autoplay, void (*save)(int volume, int brightness, bool autoplay))
+void screens_set_settings(bool autoplay, birdy_theme_t theme,
+                          void (*save)(int volume, int brightness, bool autoplay, birdy_theme_t theme))
 {
     s_autoplay = autoplay;
+    s_theme = theme <= THEME_DARK ? theme : THEME_AUTO;
     s_save = save;
+}
+
+/* The screen showing, again, in the colours it should have now: a cut. Not over a recording. */
+static void recolour(void *unused)
+{
+    if (s_current == SCREEN_NIGHT || s_current == SCREEN_DARK || s_dimming ||
+        (palette_for(s_current) == birdy && s_current != SCREEN_SETTINGS)) {
+        return; /* the settings screen is rebuilt anyway, to show the theme chosen */
+    }
+    if (s_current == SCREEN_JUST_HEARD && audio_state() != AUDIO_IDLE) {
+        s_reload_pending = true;
+        return;
+    }
+    load(s_current);
+}
+
+void screens_set_theme(birdy_theme_t theme)
+{
+    s_theme = theme <= THEME_DARK ? theme : THEME_AUTO;
+    lv_async_call(recolour, NULL);
+}
+
+birdy_theme_t screens_theme(void)
+{
+    return s_theme;
+}
+
+void screens_setting_theme(birdy_theme_t theme)
+{
+    s_settings_dirty = true;
+    screens_set_theme(theme); /* on LVGL's next cycle: never inside the tap's own event */
+}
+
+void screens_set_daylight(bool day)
+{
+    if (day != s_daylight) {
+        s_daylight = day;
+        recolour(NULL); /* from night.c's tick, a timer: no event to be inside */
+    }
 }
 
 int screens_setting_step(setting_t which, int dir)

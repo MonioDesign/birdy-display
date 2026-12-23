@@ -88,7 +88,8 @@ A card to print and put in the box, with the setup and how to use it, is in
 - **Swipe** left or right through Just heard, Today, Top five and a garden fact. On the fact, tap
   or swipe up for the next one, and swipe down for the one before.
 - **Tap play** on Just heard to hear the bird; tap again to stop.
-- **Press and hold** anywhere for a second for settings: the volume, the daytime brightness, and
+- **Press and hold** anywhere for a second for settings: the volume, the daytime brightness, the
+  theme (Birdy's light or dark look, or Auto: light by day, dark from dusk), and
   "Play new birds", which plays each new bird as it's heard (off at first). The page also says
   whether the Wi-Fi and Birdy are connected. These settings live on the display, not the card.
 - **At night** it dims from half an hour after sunset and goes dark at bedtime, until Birdy's

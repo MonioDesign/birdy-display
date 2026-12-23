@@ -13,6 +13,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lvgl.h"
 #include "mbedtls/base64.h"
@@ -59,6 +60,31 @@ static int cmd_birdy(int argc, char **argv)
     return 0;
 }
 
+/* Screens are built in LVGL's own task, as a touch builds them, not in the console's: its stack
+ * (internal RAM, which is scarce) is too small for the bigger screens, and overflowed building the
+ * settings screen. So the commands that change the screen hand it over with lv_async_call. */
+static char s_message_text[400];
+
+static void message_async(void *unused)
+{
+    screens_preview_message(s_message_text);
+}
+
+static void show_async(void *id)
+{
+    screens_show((screen_id_t)(intptr_t)id);
+}
+
+static void step_async(void *dir)
+{
+    screens_step((int)(intptr_t)dir);
+}
+
+static void sample_async(void *on)
+{
+    screens_set_sample(on != NULL);
+}
+
 /* Try a message's wording on the message screen. Not saved: a tap or a restart forgets it. */
 static int cmd_message(int argc, char **argv)
 {
@@ -71,7 +97,8 @@ static int cmd_message(int argc, char **argv)
         snprintf(text + strlen(text), sizeof(text) - strlen(text), "%s%s", i > 1 ? " " : "", argv[i]);
     }
     lv_lock();
-    screens_preview_message(text);
+    snprintf(s_message_text, sizeof(s_message_text), "%s", text);
+    lv_async_call(message_async, NULL);
     lv_unlock();
     printf("Showing %u characters\n", (unsigned)strlen(text));
     return 0;
@@ -82,7 +109,10 @@ static int cmd_play(int argc, char **argv)
 {
     lv_lock();
     if (!screens_playing() && screens_current() != SCREEN_JUST_HEARD) {
-        screens_show(SCREEN_JUST_HEARD);
+        lv_async_call(show_async, (void *)(intptr_t)SCREEN_JUST_HEARD);
+        lv_unlock();
+        vTaskDelay(pdMS_TO_TICKS(300)); /* built in LVGL's task, then tapped */
+        lv_lock();
     }
     const char *said = screens_play_tapped();
     lv_unlock();
@@ -96,6 +126,29 @@ static int cmd_volume(int argc, char **argv)
         audio_set_volume(atoi(argv[1]));
     }
     printf("Volume %d (until the next restart)\n", audio_volume());
+    return 0;
+}
+
+static int cmd_theme(int argc, char **argv)
+{
+    static const char *THEMES[] = {"auto", "light", "dark"};
+    if (argc >= 2) {
+        int t = 0;
+        while (t < 3 && strcmp(argv[1], THEMES[t]) != 0) {
+            t++;
+        }
+        if (t == 3) {
+            printf("theme auto|light|dark\n");
+            return 1;
+        }
+        lv_lock();
+        screens_set_theme((birdy_theme_t)t);
+        lv_unlock();
+    }
+    lv_lock();
+    const birdy_theme_t now = screens_theme();
+    lv_unlock();
+    printf("Theme %s (until the next restart; the settings screen keeps one)\n", THEMES[now]);
     return 0;
 }
 
@@ -134,11 +187,28 @@ static int cmd_night(int argc, char **argv)
     return 0;
 }
 
+/* Drawn in LVGL's task, as the panel's frames are: drawing the settings screen in the console's
+ * smaller stack overflowed it. The console waits for it. */
+static SemaphoreHandle_t s_snap_done;
+static lv_draw_buf_t *s_snap;
+
+static void snapshot_async(void *unused)
+{
+    s_snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    xSemaphoreGive(s_snap_done);
+}
+
 static int cmd_screenshot(int argc, char **argv)
 {
+    if (!s_snap_done) {
+        s_snap_done = xSemaphoreCreateBinary();
+    }
     lv_lock();
-    lv_draw_buf_t *snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    lv_async_call(snapshot_async, NULL);
     lv_unlock();
+    xSemaphoreTake(s_snap_done, portMAX_DELAY); /* LVGL's task runs every few milliseconds */
+    lv_draw_buf_t *snap = s_snap;
+    s_snap = NULL;
     if (!snap) {
         printf("screenshot: out of memory\n");
         return 1;
@@ -199,7 +269,7 @@ static int cmd_sample(int argc, char **argv)
         return 1;
     }
     lv_lock();
-    screens_set_sample(argv[1][1] == 'n');
+    lv_async_call(sample_async, argv[1][1] == 'n' ? (void *)1 : NULL);
     lv_unlock();
     printf("%s\n", argv[1][1] == 'n' ? "Showing the sample data (until \"sample off\" or a restart)" : "Showing Birdy's data");
     return 0;
@@ -218,9 +288,16 @@ static int cmd_screen(int argc, char **argv)
     lv_lock();
     bool ok = true;
     if (strcmp(argv[1], "next") == 0 || strcmp(argv[1], "prev") == 0) {
-        screens_step(argv[1][0] == 'n' ? 1 : -1);
+        lv_async_call(step_async, (void *)(intptr_t)(argv[1][0] == 'n' ? 1 : -1));
     } else {
-        ok = screens_show_named(argv[1]);
+        int id = 0;
+        while (id < SCREEN_COUNT && strcmp(argv[1], screens_name(id)) != 0) {
+            id++;
+        }
+        ok = id < SCREEN_COUNT;
+        if (ok) {
+            lv_async_call(show_async, (void *)(intptr_t)id);
+        }
     }
     lv_unlock();
     if (!ok) {
@@ -296,6 +373,7 @@ void devconsole_start(void)
         {.command = "play", .help = "Play the latest bird's recording, or stop it (the play button)",
          .func = cmd_play},
         {.command = "volume", .help = "volume [0-100]: the speaker, until the next restart", .func = cmd_volume},
+        {.command = "theme", .help = "theme [auto|light|dark]: the colours, until the next restart", .func = cmd_theme},
         {.command = "wifi", .help = "wifi \"Name\" [\"password\"]: join another Wi-Fi (a card still wins)",
          .func = cmd_wifi},
         {.command = "night", .help = "night [HH:MM|off]: the clock and the night, or pretend it's HH:MM",
