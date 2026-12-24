@@ -35,6 +35,7 @@ Keep this file describing how things are: replace a section when what it says ch
 | `firmware/partitions.csv` | 16 MB: two 4 MB app slots for updates over Wi-Fi, a 64 KB core dump, 7.8 MB `storage` |
 | `hardware/stand.scad` | A desk stand in OpenSCAD, the source: change it here, then export the STLs (the commands are at its top) |
 | `hardware/stand.stl`, `fit-test.stl` | Exported, ready to slice: the stand laid on its speaker's side (supports inside the cup, not only from the bed), and the cup's front 18 mm stood on its face (no supports) |
+| `hardware/stand-short.scad`, `stand-short.stl` | The first, shorter stand (91 mm, no cable slot), kept as it was printed. A straight 25 mm plug can't be pushed in with the display in it. Change `stand.scad`, not this |
 | `tools/gen_tokens.py` | Birdy's `tokens.css` → `birdy_tokens.[ch]` (both themes, radii, motion), and a copy in `docs/` |
 | `tools/gen_fonts.py` | `assets/fonts` → LVGL fonts for each type role |
 | `tools/device.py` | Log, screenshot and console commands over USB, from the Mac |

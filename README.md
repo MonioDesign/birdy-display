@@ -94,6 +94,10 @@ the foot's cable slot. An elephant foot compensation of about 0.15 mm keeps the 
 clean. `stand.scad` is the design, in [OpenSCAD](https://openscad.org), for changing it.
 The card slot is covered, so take the display out to change the card.
 
+`stand-short.stl` (from `stand-short.scad`) is the first version: 9 mm lower, without the cable's
+slot. There's less room under the display, so a straight plug 25 mm long won't go in with the
+display in the stand.
+
 ## Using it
 
 - **Swipe** left or right through Just heard, Today, Top five and a garden fact. On the fact, tap
