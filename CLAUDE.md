@@ -128,7 +128,7 @@ behind that are in `orientation.c`.
   JSON so that where a value starts and ends is exact. The card is read as it is: blank is blank
   (a rehearsal showed "blank keeps the last value" confuses). Without a card the display keeps what
   it last read, so taking the card out keeps the password off it. `bedtime` is optional (22:30
-  without it). `message` (up to 399 bytes) is from whoever gave the display: see Screens. A card
+  without it). `message` (up to 399 bytes) is from whoever gave the display, and `"demo": true` shows the sample birds whatever the Wi-Fi: see Screens for both. Neither is in the template. A card
   without the file gets a template; a
   file that isn't right (curly quotes from TextEdit, a missing comma, an unquoted number, rich
   text) is explained on screen (curly quotes only when the file doesn't read: inside a value,
@@ -225,17 +225,18 @@ behind that are in `orientation.c`.
   - **Play new birds** (autoplay): each new recording plays as it arrives, on Just heard; on another
     day screen only after a minute untouched, moving to Just heard to play it. Not the bird already
     there when the data first comes, not asleep, not when Birdy can't be reached.
-  - **The demo** (`screens_start_demo`, from `main.c`): with no Wi-Fi to join, the sample birds go
+  - **The demo** (`screens_start_demo`, from `main.c`): with no Wi-Fi to join, or with `"demo": true` on the
+    card (kept in NVS like the rest; it joins nothing, and the status screen says to change it to false), the sample birds go
     round as the day screens do (Just heard, Today, Top five, both facts), each marked "SAMPLE
     BIRDS" along the bottom (`make_room` lifts the facts and Top five clear of it), with the
     status screen saying what to put on the card as the sixth. Swipes and the settings screen work;
     the sample's play button is faded (no recording on the display); there's no night (no clock
     without Birdy). Putting a card in restarts it, as on any setup screen.
-  - **A message** (the card's `message`): the first time the birds appear (the demo's, when there's
+  - **A message** (the card's `message`): at each power-on, when the birds appear (the demo's, when there's
     no Wi-Fi yet, so it's the first thing seen out of the box), before Just heard, in
     Birdy's serif when it's short (Section, then Takeaway) and its body text when it's long, with
-    "Tap to see what Birdy has heard". Any touch moves on, and it isn't shown again: NVS
-    `msg_seen` keeps a hash of the message tapped, so a different message shows once more. It's
+    "Tap to see what Birdy has heard". Any touch moves on, until the next power-on; it stays
+    until touched, and goes for good when it's deleted from the card and the card is read again. It's
     personal, so it lives on the card and in NVS, never in the repo. `message "Words"` in the
     console tries a wording without keeping it.
   - Swipe left and right through the day screens: Just heard, Today, Top five and a fact. On the
@@ -256,7 +257,7 @@ behind that are in `orientation.c`.
   alternative, kept behind `transition dip` in the console, dips through black with the panel's
   brightness (0x51: down in 120 ms, the new screen drawn while dark, up in 200 ms, Birdy's motion
   tokens). Brightness changes go under the LVGL lock, as the command shares the bus with the frames.
-- **The version** is `PROJECT_VER` in `firmware/CMakeLists.txt` (1.0 is the first release), shown
+- **The version** is `PROJECT_VER` in `firmware/CMakeLists.txt` (1.0 is the first release; 1.1 shows the message at each power-on and adds `demo`), shown
   on the settings screen and in the boot log. Raise it for each release.
 - **Releases** (later): GitHub Actions builds the firmware; an install page with ESP Web Tools flashes
   it from a browser; the device can update itself from the latest release over Wi-Fi.

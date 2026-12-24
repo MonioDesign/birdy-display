@@ -1,5 +1,5 @@
-/* A message from whoever gave the display, from the settings card's "message": shown the first time
- * the birds appear, until it's tapped, then never again (screens.c, settings.c). The words are
+/* A message from whoever gave the display, from the settings card's "message": shown at each
+ * power-on when the birds appear, until it's tapped (screens.c). The words are
  * theirs, so the screen only fits them: Birdy's serif when they're short, stepping down as they
  * grow. */
 #include "screens.h"

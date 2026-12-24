@@ -54,6 +54,11 @@ static void show_start(settings_card_t card, bool demo)
     if (card == SETTINGS_CARD_MISTAKE) {
         snprintf(detail, sizeof(detail), "%s Fix it on a computer and put the card back.", settings_mistake());
         screens_set_status("SET UP", "The settings card needs a fix", detail);
+    } else if (s->demo) {
+        snprintf(detail, sizeof(detail), "These birds are a sample. To see your own, change \"demo\" to false%s in "
+                 SETTINGS_FILE " on the microSD card, on a computer, and put the card back.",
+                 settings_have_wifi() ? "" : " and add your Wi-Fi");
+        screens_set_status("SET UP", "Demo mode is on", detail);
     } else if (settings_have_wifi()) {
         snprintf(detail, sizeof(detail), "Connecting to \u201c%s\u201d.", s->wifi_name);
         screens_set_status("WI-FI", "Joining the Wi-Fi\u2026", detail);
@@ -81,12 +86,11 @@ void app_main(void)
     const settings_card_t card = settings_init();
 
     const int brightness = settings_get_level("brightness", BRIGHTNESS_DEFAULT);
-    /* Nothing to join, as it comes out of the box: the sample birds until the card says where. */
-    const bool demo = card != SETTINGS_CARD_MISTAKE && !settings_have_wifi();
+    /* Nothing to join, as it comes out of the box, or the card asks for the demo: the sample birds
+     * until the card says otherwise. */
+    const bool demo = card != SETTINGS_CARD_MISTAKE && (settings_get()->demo || !settings_have_wifi());
     lv_lock();
-    if (settings_message_pending()) {
-        screens_set_message(settings_get()->message, settings_message_seen);
-    }
+    screens_set_message(settings_get()->message);
     screens_set_settings(settings_get_level("autoplay", 0), settings_get_level("theme", THEME_AUTO), save_levels);
     show_start(card, demo);
     if (demo) {
@@ -106,7 +110,7 @@ void app_main(void)
     audio_start(); /* the play button's player: nothing set up until the first recording */
     devconsole_start();
 
-    if (card != SETTINGS_CARD_MISTAKE && settings_have_wifi()) {
+    if (card != SETTINGS_CARD_MISTAKE && !demo) {
         net_start(s->wifi_name, s->wifi_password);
         birdy_start(s->birdy, s->wifi_name);
     }

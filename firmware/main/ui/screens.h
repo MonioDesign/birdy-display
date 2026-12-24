@@ -61,7 +61,7 @@ typedef enum {
     SCREEN_SETUP,
     SCREEN_NIGHT,
     SCREEN_DARK,   /* asleep: nothing lit (screens_sleep) */
-    SCREEN_MESSAGE, /* the card's message, the first time the birds appear (screens_set_message) */
+    SCREEN_MESSAGE, /* the card's message, before the birds at each power-on (screens_set_message) */
     SCREEN_SETTINGS, /* press and hold a day screen: volume, brightness, autoplay */
     SCREEN_STATUS, /* what the display is doing, before Birdy's data (screens_set_status) */
     SCREEN_COUNT,
@@ -81,8 +81,8 @@ void screens_step(int step);
  * caller's, unchanged, until the next call. The first call leaves the status screen for Just heard. */
 void screens_set_live(const birdy_live_t *live);
 /* A message to show first when Birdy's data arrives or the demo starts (and when the screen wakes),
- * until it's tapped; then `seen` is called and it's gone. NULL or "" for none. Call before either. */
-void screens_set_message(const char *message, void (*seen)(void));
+ * until it's tapped; then it's gone until the next power-on. NULL or "" for none. Call before either. */
+void screens_set_message(const char *message);
 /* The play button on Just heard: play the latest bird's recording, or stop it. What it did, as a
  * sentence for the console. Leaving Just heard stops it too. */
 const char *screens_play_tapped(void);
@@ -104,7 +104,7 @@ birdy_theme_t screens_theme(void);
 void screens_set_daylight(bool day);
 /* Before Birdy's data: show the status screen, saying this. Does nothing once there is data. */
 void screens_set_status(const char *eyebrow, const char *title, const char *detail);
-/* Nothing to join yet (no Wi-Fi on the card or saved): the message first, if there is one, then
+/* Nothing to join yet (no Wi-Fi on the card or saved), or the card asks for the demo: the message first, if there is one, then
  * the sample birds, marked as a sample, with the status screen (set first) among them. Swipes and
  * the idle rotation go through them all. Until the next restart. */
 void screens_start_demo(void);

@@ -49,6 +49,9 @@ static void load(void)
     load_str(h, "birdy", s.birdy, sizeof(s.birdy));
     load_str(h, "message", s.message, sizeof(s.message));
     load_str(h, "bedtime", s.bedtime, sizeof(s.bedtime));
+    uint8_t demo = 0;
+    nvs_get_u8(h, "demo", &demo);
+    s.demo = demo;
     nvs_close(h);
 }
 
@@ -64,6 +67,7 @@ static void save(void)
     nvs_set_str(h, "birdy", s.birdy);
     nvs_set_str(h, "message", s.message);
     nvs_set_str(h, "bedtime", s.bedtime);
+    nvs_set_u8(h, "demo", s.demo);
     nvs_commit(h);
     nvs_close(h);
 }
@@ -94,6 +98,25 @@ static bool take(const cJSON *parent, const char *key, const char *label, char *
         return false;
     }
     strcpy(out, v->valuestring);
+    return true;
+}
+
+/* A true or false, into `out` (left as it is if it's missing). In quotes is fine too. */
+static bool take_bool(const cJSON *parent, const char *key, bool *out)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(parent, key);
+    if (!v || cJSON_IsNull(v)) {
+        return true;
+    }
+    const char *text = cJSON_IsString(v) ? v->valuestring : "";
+    if (cJSON_IsTrue(v) || !strcmp(text, "true")) {
+        *out = true;
+    } else if (cJSON_IsFalse(v) || !strcmp(text, "false")) {
+        *out = false;
+    } else {
+        mistake("\"%s\" should be true or false.", key);
+        return false;
+    }
     return true;
 }
 
@@ -180,6 +203,7 @@ static bool parse(char *text)
     ok = ok && take(wifi, "password", "The Wi-Fi's password", next.wifi_password, sizeof(next.wifi_password));
     ok = ok && take(root, "birdy", "Birdy's address", next.birdy, sizeof(next.birdy));
     ok = ok && take(root, "message", "The message", next.message, sizeof(next.message));
+    ok = ok && take_bool(root, "demo", &next.demo);
     char bedtime[16] = "";
     ok = ok && take(root, "bedtime", "The bedtime", bedtime, sizeof(bedtime));
     if (ok && !tidy_time(bedtime, sizeof(bedtime))) {
@@ -196,7 +220,7 @@ static bool parse(char *text)
         cJSON_ArrayForEach(item, root)
         {
             if (strcmp(item->string, "wifi") && strcmp(item->string, "birdy") && strcmp(item->string, "message") &&
-                strcmp(item->string, "bedtime")) {
+                strcmp(item->string, "bedtime") && strcmp(item->string, "demo")) {
                 ESP_LOGW(TAG, "Ignoring an unknown setting: %s", item->string);
             }
         }
@@ -299,6 +323,7 @@ const char *settings_set_wifi(const char *name, const char *password)
     }
     snprintf(s.wifi_name, sizeof(s.wifi_name), "%s", name);
     snprintf(s.wifi_password, sizeof(s.wifi_password), "%s", password);
+    s.demo = false; /* a Wi-Fi given on purpose is to be joined */
     save();
     return NULL;
 }
@@ -308,40 +333,10 @@ settings_card_t settings_init(void)
     load();
     settings_card_t card = read_card();
     /* Never the password itself, only whether there is one */
-    ESP_LOGI(TAG, "Wi-Fi \"%s\" (%s), Birdy %s, bedtime %s", s.wifi_name,
+    ESP_LOGI(TAG, "Wi-Fi \"%s\" (%s), Birdy %s, bedtime %s, demo %s", s.wifi_name,
              s.wifi_password[0] ? "with a password" : "open", s.birdy[0] ? s.birdy : "(not set)",
-             s.bedtime[0] ? s.bedtime : "(the default)");
+             s.bedtime[0] ? s.bedtime : "(the default)", s.demo ? "on" : "off");
     return card;
-}
-
-/* The message last tapped, as fingerprint() of its text, in NVS. */
-static uint32_t message_print(void)
-{
-    return fingerprint(s.message, strlen(s.message));
-}
-
-bool settings_message_pending(void)
-{
-    if (!s.message[0]) {
-        return false;
-    }
-    uint32_t seen = 0;
-    nvs_handle_t h;
-    if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u32(h, "msg_seen", &seen);
-        nvs_close(h);
-    }
-    return seen != message_print();
-}
-
-void settings_message_seen(void)
-{
-    nvs_handle_t h; /* from LVGL's task: its stack is internal RAM, so it may write to flash */
-    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u32(h, "msg_seen", message_print());
-        nvs_commit(h);
-        nvs_close(h);
-    }
 }
 
 bool settings_card_changed(void)

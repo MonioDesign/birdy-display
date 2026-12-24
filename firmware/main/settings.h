@@ -11,6 +11,9 @@
  *       "bedtime": "22:30"
  *     }
  *
+ * Two more are optional: "message", words shown at each power-on, and "demo": true, to show the
+ * sample birds even with a Wi-Fi to join.
+ *
  * The card is read as it is: a value left as "" is blank. Without a card, the display keeps what it
  * last read. A file that isn't right is reported on screen. */
 #pragma once
@@ -23,8 +26,9 @@ typedef struct {
     char wifi_name[33];      /* the SSID: up to 32 bytes */
     char wifi_password[65];
     char birdy[128];         /* "http://birdnetpi.local:3001", no trailing slash */
-    char message[400];       /* from whoever gave the display, shown once until tapped, or empty */
+    char message[400];       /* from whoever gave the display, shown at each power-on until tapped, or empty */
     char bedtime[6];         /* when the screen goes dark, "22:30"; empty for the default */
+    bool demo;               /* the sample birds, whatever the Wi-Fi */
 } settings_t;
 
 typedef enum {
@@ -42,10 +46,6 @@ bool settings_have_wifi(void);
  * as when it comes back with the file filled in, or goes in for the first time. A card taken out
  * isn't a change: it's on its way to a computer. Mounts the card for a moment each time. */
 bool settings_card_changed(void);
-/* Whether the card's message is still to be seen: there is one, and it isn't the one last tapped. */
-bool settings_message_pending(void);
-/* The message has been tapped: don't show it again (unless the card's message changes). */
-void settings_message_seen(void);
 /* Another Wi-Fi without a card reader (the console's `wifi`): saved as if read from a card, to join
  * from the next start. A card in the slot still wins at power-on. NULL, or what's wrong. */
 const char *settings_set_wifi(const char *name, const char *password);

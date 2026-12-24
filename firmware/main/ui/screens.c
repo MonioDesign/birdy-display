@@ -18,7 +18,7 @@
  * any screen from the sample data until the first data arrives.
  *
  * With nothing to join yet (screens_start_demo: no Wi-Fi on the card or saved, as it comes out of the
- * box), it shows the sample birds, marked as a sample, with the status screen saying what to put on
+ * box), or with "demo": true on the card, it shows the sample birds, marked as a sample, with the status screen saying what to put on
  * the card among them: swipes and the idle rotation go through them all. The card's message comes
  * first, so it's the first thing seen.
  *
@@ -81,8 +81,7 @@ static char s_status[3][192];      /* the status screen's eyebrow, title and det
 static bool s_asleep;              /* night: dark or the night screen, and nothing moves it on */
 static char s_night_now[6];        /* the night screen's time and when it wakes, from night.c */
 static char s_night_wake[6];
-static char s_message[400];        /* the card's message, until it's tapped; "" once it has been */
-static void (*s_message_seen)(void);
+static char s_message[400];        /* the card's message, until it's tapped; "" from then to the next power-on */
 static char s_preview[400];        /* the console's message to try: shown, never kept */
 
 /* Burn-in: the layout moves round these offsets, a step every few minutes. 4 px is a third of a
@@ -106,7 +105,7 @@ static void (*s_save)(int volume, int brightness, bool autoplay, birdy_theme_t t
 static bool s_settings_dirty;      /* changed on the settings screen, not saved yet */
 static screen_id_t s_settings_from = SCREEN_JUST_HEARD; /* where the settings screen goes back to */
 static bool s_sample;              /* the sample data even with Birdy's (the console's sample on) */
-static bool s_demo;                /* nothing to join yet: the sample birds, and the status among them */
+static bool s_demo;                /* nothing to join yet, or the card's "demo": the sample birds, and the status among them */
 
 /* Nothing heard yet: a Birdy with no detections at all. */
 static lv_obj_t *nothing_yet(const char *eyebrow, const char *title)
@@ -241,9 +240,6 @@ static void go(void *what)
         } else if (s_message[0]) {
             ESP_LOGI(TAG, "The message has been seen");
             s_message[0] = '\0';
-            if (s_message_seen) {
-                s_message_seen();
-            }
         }
         screens_show(s_live || s_demo ? SCREEN_JUST_HEARD : SCREEN_STATUS);
         return;
@@ -563,10 +559,9 @@ void screens_preview_message(const char *message)
     screens_show(SCREEN_MESSAGE);
 }
 
-void screens_set_message(const char *message, void (*seen)(void))
+void screens_set_message(const char *message)
 {
     snprintf(s_message, sizeof(s_message), "%s", message ? message : "");
-    s_message_seen = seen;
 }
 
 bool screens_asleep(void)

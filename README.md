@@ -66,8 +66,11 @@ It only **reads** from Birdy, and gently: today's numbers every 30 seconds, the 
 
    - **birdy** is the address you open Birdy at in a browser.
    - **bedtime** is when the screen goes dark each night (22:30 if it's left out).
-   - **message** is optional: a few words shown once, before the birds (the sample ones, if the
-     display isn't set up yet). Tapping it moves on, and it isn't shown again.
+   - **message** is optional: a few words shown each time the display is turned on, before
+     the birds (the sample ones, if it isn't set up yet). Tapping it moves on. To stop it, delete it
+     from the card's file, put the card back and unplug the display for a moment.
+   - **demo** is optional: `"demo": true` (no quotes needed round the `true`) shows the sample birds
+     even with a Wi-Fi filled in. Change it to `false`, or delete it, to see your own.
 3. Put the card back in the display. It says how it's getting on (joining the Wi-Fi, finding
    Birdy) and what's wrong if something is: a mistake in the file, a Wi-Fi it can't find or a
    password it refuses, or a Birdy it can't reach. Fix the card and put it back, and it starts
